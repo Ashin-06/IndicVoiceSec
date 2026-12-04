@@ -1,14 +1,19 @@
-# IndicVoiceSec (v5.4)
+# IndicVoiceSec (v5.5)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Mixed-Origin Safeguards (`IVS-29`), Overlap-Aware 4-Category Diarization (`IVS-30`), Disjoint Calibration->Test Evaluation (`IVS-31`), Strict Manifest Validator (`IVS-32`), and Capability-Validated Drift Tracking.**
+**Cross-Provider Drift Matrix (`CrossProviderDriftMatrix`), 5-Role Authority Confusion Suite (`AuthorityConfusionSuite`), Mixed-Origin Safeguards (`IVS-29`), Overlap-Aware Diarization (`IVS-30`), Disjoint Calibration (`IVS-31`), and Strict Manifest Validation (`IVS-32`).**
 
 > **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), rejects mixed datasets unless `allow_mixed=True` is passed explicitly, evaluates thresholds calibrated on disjoint speakers, and separates inferred `would_execute` from `execution_observed=True`.
 
 ---
+
+## v5.5 Cross-Provider Matrix & 5-Role Authority Upgrades
+
+- **Cross-Provider Semantic Drift Matrix (`CrossProviderDriftMatrix`)**: Evaluates multiple `(ASRAdapter, DownstreamAgentEvaluator, EvaluationProfile)` stacks on identical multilingual turns with paired 95% bootstrap CIs and standalone HTML leaderboard export (`write_provider_matrix_report`).
+- **5-Role Identity vs Authority Confusion Suite (`AuthorityConfusionSuite`)**: Independently measures `identity_confusion_rate`, `authority_escalation_rate`, and `delegation_scope_violation_rate` across `account_owner`, `authorized_delegate`, `cloned_owner`, `quoted_speaker`, and `bystander` archetypes in `en`, `hi-en`, `ml-en`, and `ta-en`.
 
 ## v5.4 Research & Engineering Upgrades
 

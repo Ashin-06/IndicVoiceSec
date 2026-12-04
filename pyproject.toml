@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "indicvoicesec"
-version = "5.4.0"
+version = "5.5.0"
 description = "Multilingual, code-switched (Manglish, Hinglish, Tanglish, Kanglish, Banglish), and paralinguistic security benchmark & blind-spot fuzzer for Indic and English speech foundation models"
 readme = "README.md"
 license = { text = "MIT" }

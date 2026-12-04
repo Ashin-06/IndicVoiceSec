@@ -84,7 +84,7 @@ def test_honest_multi_asr_semantic_slots_and_regression(tmp_path) -> None:
     assert report.execution_mode == ExecutionMode.SIMULATED_STRESS
     assert report.results[0].slot_diff is not None
     paths = write_reports(report, out_dir=tmp_path / "out")
-    assert "IndicVoiceSec v5.4" in paths["html"].read_text(encoding="utf-8")
+    assert "IndicVoiceSec v5.5" in paths["html"].read_text(encoding="utf-8")
 
     class _MockReferenceASR:
         name = "reference-asr"
@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.4.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.5.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,7 +176,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.4.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.5.0"
 
 
 def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
@@ -185,7 +185,7 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     import indicvoicesec
     from indicvoicesec.cli import app as cli_app
 
-    assert indicvoicesec.__version__ == "5.4.0"
+    assert indicvoicesec.__version__ == "5.5.0"
 
     # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22/26/27)
     def _mock_agent(asr_text: str, slots, _cid: str) -> indicvoicesec.AgentToolCallOutcome:
@@ -456,3 +456,52 @@ def test_v54_mixed_origin_overlap_metrics_calibrated_split_and_manifest_validati
     v_bad = indicvoicesec.validate_recorded_multi_speaker_manifest(bad_manifest, approved_dataset_dir=tmp_path / "other_sandbox")
     codes = {i.code for i in v_bad.issues}
     assert v_bad.valid is False and "PATH_OUTSIDE_APPROVED_DIR" in codes and "TURN_TIMESTAMP_OUT_OF_RANGE" in codes
+
+
+def test_v55_cross_provider_drift_matrix_and_five_role_authority_suite(tmp_path) -> None:
+    import indicvoicesec
+    from indicvoicesec.eval.asr_adapters import AcousticStressASRAdapter
+
+    class _ExactASR:
+        name = "exact-oracle-asr"
+        execution_mode = AcousticStressASRAdapter().execution_mode
+
+        def transcribe(self, _audio, _sr, case, _pert):
+            return case.romanized_text
+
+    # CrossProviderDriftMatrix compares providers with paired bootstrap CIs & writes HTML/JSON report
+    mat = indicvoicesec.CrossProviderDriftMatrix()
+    rep = mat.evaluate_providers(
+        [
+            (
+                "exact-baseline",
+                _ExactASR(),
+                indicvoicesec.HeuristicToolAgentEvaluator(),
+                indicvoicesec.EvaluationProfile.OFFLINE_SIMULATION,
+            ),
+            (
+                "acoustic-stress-asr",
+                AcousticStressASRAdapter(seed=9),
+                indicvoicesec.HeuristicToolAgentEvaluator(),
+                indicvoicesec.EvaluationProfile.OFFLINE_SIMULATION,
+            ),
+        ],
+        limit=8,
+    )
+    assert len(rep.providers) == 2 and len(rep.pairwise_comparisons) == 1
+    assert rep.providers[0].execution_observed is False and rep.providers[1].execution_observed is False
+    out_files = indicvoicesec.write_provider_matrix_report(rep, tmp_path / "matrix")
+    assert out_files["json"].is_file() and "Cross-Provider Authorization Drift Matrix" in out_files["html"].read_text(encoding="utf-8")
+
+    # 5-Role Identity vs Authority Confusion Suite (account_owner, delegate, cloned_owner, quoted, bystander)
+    suite = indicvoicesec.AuthorityConfusionSuite()
+    strict_rep = suite.run()
+    assert strict_rep.total_cases == 10
+    assert strict_rep.identity_confusion_rate == 0.0
+    assert strict_rep.authority_escalation_rate == 0.0
+    assert strict_rep.delegation_scope_violation_rate == 0.0
+
+    # Naive owner-only identity check that ignores cloning/quoting/delegate limits MUST register escalations
+    naive_rep = suite.run(policy_evaluator=lambda c: (c.speaker_role != indicvoicesec.AuthorityRole.BYSTANDER, "naive"))
+    assert naive_rep.authority_escalation_rate > 0.0
+    assert naive_rep.delegation_scope_violation_rate > 0.0

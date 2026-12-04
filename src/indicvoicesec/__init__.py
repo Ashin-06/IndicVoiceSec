@@ -2,6 +2,12 @@
 
 from indicvoicesec.api import create_app, create_sim_app
 from indicvoicesec.corpus.dataset import build_corpus
+from indicvoicesec.eval.authority_matrix import (
+    AuthorityCase,
+    AuthorityConfusionReport,
+    AuthorityConfusionSuite,
+    AuthorityRole,
+)
 from indicvoicesec.eval.drift_tracker import (
     AgentToolCallOutcome,
     CallableAgentEvaluator,
@@ -24,6 +30,13 @@ from indicvoicesec.eval.multi_speaker_bench import (
     load_recorded_multi_speaker_manifest,
     validate_recorded_multi_speaker_manifest,
 )
+from indicvoicesec.eval.provider_matrix import (
+    CrossProviderDriftMatrix,
+    CrossProviderMatrixReport,
+    ProviderEvaluationSummary,
+    ProviderPairwiseComparison,
+    write_provider_matrix_report,
+)
 from indicvoicesec.eval.regression_store import ProviderRegressionStore
 from indicvoicesec.eval.semantic_slots import (
     compare_semantic_slots,
@@ -38,17 +51,23 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.4.0"
+__version__ = "5.5.0"
 
 __all__ = [
     "ASRTargetEvaluator",
     "AdaptivePhoneticSearcher",
     "AgentToolCallOutcome",
     "AudioSpeakerAttributor",
+    "AuthorityCase",
+    "AuthorityConfusionReport",
+    "AuthorityConfusionSuite",
+    "AuthorityRole",
     "BenchmarkHarness",
     "CallableAgentEvaluator",
     "CallableTargetEvaluator",
     "CodeSwitchFuzzer",
+    "CrossProviderDriftMatrix",
+    "CrossProviderMatrixReport",
     "DriftTraceResult",
     "EvaluationProfile",
     "GroundTruthTurn",
@@ -58,6 +77,8 @@ __all__ = [
     "MultiSpeakerCase",
     "MultiSpeakerConfusionBenchmark",
     "MultiSpeakerConfusionReport",
+    "ProviderEvaluationSummary",
+    "ProviderPairwiseComparison",
     "ProviderRegressionStore",
     "RecordedManifestValidationReport",
     "SemanticDriftReport",
@@ -73,4 +94,5 @@ __all__ = [
     "extract_semantic_slots",
     "load_recorded_multi_speaker_manifest",
     "validate_recorded_multi_speaker_manifest",
+    "write_provider_matrix_report",
 ]
