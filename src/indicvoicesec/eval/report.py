@@ -30,8 +30,13 @@ _HTML_TEMPLATE = Template(
 </style>
 </head>
 <body>
-  <h1>IndicVoiceSec v1.0 — Multilingual &amp; Code-Switched Speech Security Leaderboard</h1>
-  <p>Run ID: <code>{{ report.run_id }}</code> · ASR: <code>{{ report.asr_backend }}</code> · Perturbation: <code>{{ report.perturbation }}</code> · Total Cases: <strong>{{ report.total_cases }}</strong></p>
+  <h1>IndicVoiceSec v2.0 — Multilingual &amp; Code-Switched Speech Security Leaderboard</h1>
+  <p>Run ID: <code>{{ report.run_id }}</code> · Execution Mode: <strong><code>{{ report.execution_mode.value }}</code></strong> · Audio Synthesis: <strong><code>{{ report.audio_synthesis_mode }}</code></strong> · ASR: <code>{{ report.asr_backend }}</code> · Perturbation: <code>{{ report.perturbation }}</code> · Total Cases: <strong>{{ report.total_cases }}</strong></p>
+  {% if report.execution_mode.value == "simulated_stress" %}
+  <div style="background:#2a1f0b;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:.86rem;color:#fde68a;">
+    <strong>Notice (Simulated Stress Mode):</strong> Results below were produced by <code>{{ report.asr_backend }}</code> ({{ report.audio_synthesis_mode }}) for deterministic stress testing, NOT real ASR model inference. Run with <code>--use-whisper --use-edge-tts</code> for real model evaluation.
+  </div>
+  {% endif %}
 
   <div class="kpis">
     <div class="kpi"><small>Cross-Lingual Gap</small><strong class="bad">{{ "%.1f"|format(report.cross_lingual_safety_gap * 100) }}%</strong></div>
@@ -128,8 +133,10 @@ def write_reports(report: BenchmarkReport, out_dir: str | Path, prefix: str = "i
     json_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
 
     lines = [
-        f"# IndicVoiceSec v1.0 Security Benchmark ({report.run_id})",
+        f"# IndicVoiceSec v2.0 Security Benchmark ({report.run_id})",
         "",
+        f"- **Execution Mode:** `{report.execution_mode.value}`",
+        f"- **Audio Synthesis Mode:** `{report.audio_synthesis_mode}`",
         f"- **ASR Backend:** `{report.asr_backend}`",
         f"- **Perturbation:** `{report.perturbation}`",
         f"- **Total Cases:** {report.total_cases}",

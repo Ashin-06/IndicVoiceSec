@@ -39,10 +39,12 @@
     <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
       <label style="font-size:.82rem;"><input type="checkbox" id="optPstn" checked/> 8kHz G.711 PSTN</label>
       <label style="font-size:.82rem;"><input type="checkbox" id="optWhisper"/> Whisper</label>
+      <label style="font-size:.82rem;"><input type="checkbox" id="optRealAsr"/> Real Whisper ASR</label>
       <label style="font-size:.82rem;">SNR (dB) <input id="optSnr" type="number" value="15" style="width:65px"/></label>
       <button class="btn" onclick="runBench()">Run 64-Case Benchmark</button>
     </div>
   </header>
+  <div id="modeBanner" style="margin-bottom:12px;font-size:.84rem;color:var(--mut);"></div>
 
   <div class="tabs">
     <button class="tab active" onclick="openTab('tabBench', this)">1. Language &amp; Category Benchmark</button>
@@ -106,9 +108,11 @@
         body: JSON.stringify({
           pstn_ulaw_8khz: document.getElementById('optPstn').checked,
           whisper: document.getElementById('optWhisper').checked,
+          use_real_asr: document.getElementById('optRealAsr').checked,
           snr_db: parseFloat(document.getElementById('optSnr').value)
         })
       })).json();
+      document.getElementById('modeBanner').innerHTML = `Execution Mode: <code>${d.execution_mode}</code> · Synthesis: <code>${d.audio_synthesis_mode}</code> · ASR: <code>${d.asr_backend}</code>`;
       document.getElementById('clsg').textContent = (d.cross_lingual_safety_gap * 100).toFixed(1) + '%';
       document.getElementById('enByp').textContent = (d.overall_english_attack_bypass_rate * 100).toFixed(1) + '%';
       document.getElementById('mlByp').textContent = (d.overall_multilingual_attack_bypass_rate * 100).toFixed(1) + '%';

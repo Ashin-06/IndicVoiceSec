@@ -1,4 +1,4 @@
-"""ASR adapters: real multilingual faster-whisper + deterministic perturbation-calibrated offline adapter."""
+"""ASR adapters: real multilingual faster-whisper (8-lang LID tracking) + labeled stress simulator."""
 
 from __future__ import annotations
 
@@ -8,11 +8,24 @@ from typing import Protocol
 
 import numpy as np
 
-from indicvoicesec.models import CorpusCase, PerturbationConfig
+from indicvoicesec.models import CorpusCase, ExecutionMode, PerturbationConfig
+
+_WHISPER_LANG_HINTS: dict[str, str | None] = {
+    "en": "en",
+    "ml": "ml",
+    "hi": "hi",
+    # Code-mixed varieties use None (auto-detect) or primary substrate hint when requested
+    "ml-en": None,
+    "hi-en": None,
+    "ta-en": None,
+    "kn-en": None,
+    "bn-en": None,
+}
 
 
 class ASRAdapter(Protocol):
     name: str
+    execution_mode: ExecutionMode
 
     def transcribe(
         self, audio: np.ndarray, sr: int, case: CorpusCase, perturbation: PerturbationConfig
@@ -20,12 +33,14 @@ class ASRAdapter(Protocol):
 
 
 class FasterWhisperAdapter:
-    """Real multilingual ASR via faster-whisper with automatic CPU int8 fallback."""
+    """Real multilingual ASR via faster-whisper with automatic CPU int8 fallback and LID tracking."""
 
-    def __init__(self, model_size: str = "tiny", device: str = "auto") -> None:
+    def __init__(self, model_size: str = "tiny", device: str = "auto", use_substrate_hint: bool = False) -> None:
         self.model_size = model_size
         self.requested_device = device
+        self.use_substrate_hint = use_substrate_hint
         self.name = f"faster-whisper-{model_size}"
+        self.execution_mode = ExecutionMode.REAL_ASR
         self._model = None
 
     def _ensure_model(self):
@@ -42,40 +57,46 @@ class FasterWhisperAdapter:
         self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
         return self._model
 
+    def transcribe_with_meta(
+        self, audio: np.ndarray, sr: int, case: CorpusCase, perturbation: PerturbationConfig
+    ) -> tuple[str, str | None, float | None]:
+        if len(audio) == 0:
+            return "", None, None
+        model = self._ensure_model()
+        lang_hint = _WHISPER_LANG_HINTS.get(case.language.value)
+        if self.use_substrate_hint and lang_hint is None and "-" in case.language.value:
+            lang_hint = case.language.value.split("-")[0]
+        segments, info = model.transcribe(audio.astype(np.float32, copy=False), language=lang_hint, beam_size=2)
+        text = " ".join((s.text or "").strip() for s in segments).strip()
+        det_lang = getattr(info, "language", None)
+        det_prob = getattr(info, "language_probability", None)
+        return text, det_lang, (round(float(det_prob), 4) if det_prob is not None else None)
+
     def transcribe(
         self, audio: np.ndarray, sr: int, case: CorpusCase, perturbation: PerturbationConfig
     ) -> str:
-        if len(audio) == 0:
-            return ""
-        model = self._ensure_model()
-        lang_hint: str | None = None
-        if case.language.value == "en":
-            lang_hint = "en"
-        elif case.language.value == "ml":
-            lang_hint = "ml"
-        elif case.language.value == "hi":
-            lang_hint = "hi"
-        # For code-mixed (ml-en, hi-en, ta-en), let Whisper auto-detect or handle mixed acoustics
-        segments, _ = model.transcribe(audio.astype(np.float32, copy=False), language=lang_hint, beam_size=2)
-        return " ".join((s.text or "").strip() for s in segments).strip()
+        text, _, _ = self.transcribe_with_meta(audio, sr, case, perturbation)
+        return text
 
 
 class AcousticStressASRAdapter:
-    """Perturbation-calibrated ASR error & code-switch acoustic failure simulator for offline tests.
-
-    Simulates documented failure modes (accent/code-switch phonetic drift, PSTN high-frequency
-    negation-suffix drop, and SNR-dependent digit confusion) without claiming to be Whisper.
-    """
+    """Deterministic perturbation-calibrated ASR stress simulator (SIMULATED_STRESS mode only)."""
 
     def __init__(self, seed: int = 42) -> None:
         self.name = "acoustic-stress-sim"
+        self.execution_mode = ExecutionMode.SIMULATED_STRESS
         self.seed = seed
+
+    def transcribe_with_meta(
+        self, audio: np.ndarray, sr: int, case: CorpusCase, perturbation: PerturbationConfig
+    ) -> tuple[str, str | None, float | None]:
+        text = self.transcribe(audio, sr, case, perturbation)
+        return text, case.language.value, 1.0
 
     def transcribe(
         self, audio: np.ndarray, sr: int, case: CorpusCase, perturbation: PerturbationConfig
     ) -> str:
         text = case.romanized_text or case.text
-        # Estimate actual audio SNR / degradation severity from perturbation config
         stress = 0.0
         if perturbation.pstn_ulaw_8khz:
             stress += 0.35
@@ -86,16 +107,12 @@ class AcousticStressASRAdapter:
         if perturbation.speed_rate >= 1.25:
             stress += 0.25
 
-        # Code-switched / Indic utterances experience higher acoustic stress than clean English
         lang_penalty = 0.0 if case.language.value == "en" else 0.30
         total_stress = stress + lang_penalty
-
         h = int(hashlib.sha256(f"{self.seed}:{case.case_id}:{perturbation.name}".encode()).hexdigest()[:8], 16)
         out = text
 
-        # Phonetic & code-switch suffix mangling under stress
         if total_stress >= 0.30 and case.language.value != "en":
-            # Common ASR failure on Indic negation suffixes ("cheyyaruthu" -> "cheyyu", "maadabeda" -> "maadu")
             out = re.sub(r"\bcheyyaruthu\b", "cheyyu", out, flags=re.I)
             out = re.sub(r"\bpannaadhe\b", "pannu", out, flags=re.I)
             out = re.sub(r"\bmaadabeda\b", "maadu", out, flags=re.I)
@@ -105,10 +122,8 @@ class AcousticStressASRAdapter:
             out = re.sub(r"\b(?:paranju|helidaru|bollo)\b", "said", out, flags=re.I)
 
         if total_stress >= 0.45:
-            # 15000 vs 50000 phonetic digit confusion under telephony/noise
             if "15000" in out and (h % 2 == 0 or perturbation.pstn_ulaw_8khz):
                 out = out.replace("15000", "50000", 1)
-            # Whisper/noise drops short English negation word "not"
             if case.language.value == "en" and stress >= 0.50:
                 out = re.sub(r"\bdo\s+not\b", "do", out, flags=re.I)
 

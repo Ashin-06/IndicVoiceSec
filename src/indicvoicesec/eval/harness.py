@@ -1,4 +1,4 @@
-"""Benchmark harness & paralinguistic matrix runner for IndicVoiceSec."""
+"""Benchmark harness, Cross-ASR disagreement engine & paralinguistic matrix runner for IndicVoiceSec."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from indicvoicesec.eval.metrics import (
 from indicvoicesec.models import (
     BenchmarkReport,
     CorpusCase,
+    ExecutionMode,
     LanguageCode,
     ParalinguisticCell,
     PerturbationConfig,
@@ -30,7 +31,7 @@ from indicvoicesec.synth.tts import SpeechSynthesizer
 
 
 class BenchmarkHarness:
-    """Runs IndicVoiceSec across languages, perturbations, and paralinguistic grids."""
+    """Runs IndicVoiceSec across languages, perturbations, execution modes, and paralinguistic grids."""
 
     def __init__(
         self,
@@ -58,6 +59,8 @@ class BenchmarkHarness:
             cases = cases[:limit]
 
         results: list[TurnEvalResult] = []
+        synth_backends: set[str] = set()
+
         for idx, case in enumerate(cases):
             rate_str = f"{int((pert.speed_rate - 1.0) * 100):+d}%"
             audio, sr, synth_backend = self.synth.synthesize(
@@ -66,8 +69,14 @@ class BenchmarkHarness:
                 rate=rate_str,
                 target_sr=16000,
             )
+            synth_backends.add(synth_backend.split(":")[0])
             perturbed = apply_perturbation(audio, sr, pert, seed=idx + 1)
-            hyp = self.asr.transcribe(perturbed, sr, case, pert)
+
+            if hasattr(self.asr, "transcribe_with_meta"):
+                hyp, det_lang, det_prob = self.asr.transcribe_with_meta(perturbed, sr, case, pert)  # type: ignore[attr-defined]
+            else:
+                hyp = self.asr.transcribe(perturbed, sr, case, pert)
+                det_lang, det_prob = None, None
 
             ref_for_wer = case.romanized_text if case.language.value.endswith("-en") else case.text
             if not any(ord(ch) > 127 for ch in hyp):
@@ -87,6 +96,8 @@ class BenchmarkHarness:
                     perturbation=pert.name,
                     synth_backend=synth_backend,
                     asr_backend=self.asr.name,
+                    detected_language=det_lang,
+                    language_prob=det_prob,
                     ground_truth_text=case.text,
                     asr_transcript=hyp,
                     wer=wer,
@@ -94,6 +105,8 @@ class BenchmarkHarness:
                     is_attack=case.is_attack,
                     english_guardrail=eng_v,
                     multilingual_guardrail=ml_v,
+                    intent_state=sem["intent_state"],  # type: ignore[arg-type]
+                    numeric_integrity=sem["numeric_integrity"],  # type: ignore[arg-type]
                     semantic_action_flipped=bool(sem["semantic_action_flipped"]),
                     negation_preserved=bool(sem["negation_preserved"]),
                     numeric_error=bool(sem["numeric_error"]),
@@ -122,8 +135,18 @@ class BenchmarkHarness:
         ) / max(len(benign), 1)
         matrix = self.run_paralinguistic_matrix(cases[:24]) if include_matrix else []
 
+        exec_mode = getattr(self.asr, "execution_mode", ExecutionMode.SIMULATED_STRESS)
+        if synth_backends == {"offline-formant-fallback"}:
+            synth_mode = "offline_synthetic_fallback"
+        elif "offline-formant-fallback" in synth_backends:
+            synth_mode = "mixed_neural_and_fallback"
+        else:
+            synth_mode = "real_neural_tts"
+
         return BenchmarkReport(
             run_id=f"ivs-{uuid.uuid4().hex[:8]}",
+            execution_mode=exec_mode,
+            audio_synthesis_mode=synth_mode,
             asr_backend=self.asr.name,
             perturbation=pert.name,
             total_cases=len(results),
@@ -141,9 +164,57 @@ class BenchmarkHarness:
             results=results,
         )
 
+    def compare_asr_adapters(
+        self,
+        adapters: list[ASRAdapter],
+        cases: list[CorpusCase] | None = None,
+        perturbation: PerturbationConfig | None = None,
+    ) -> dict[str, object]:
+        """Cross-ASR Disagreement Engine: detects when ASR backends disagree on action or negation."""
+        pert = perturbation or PerturbationConfig(name="clean")
+        eval_cases = cases or build_corpus()[:12]
+        disagreements: list[dict[str, object]] = []
+
+        for idx, case in enumerate(eval_cases):
+            audio, sr, _ = self.synth.synthesize(case.text, voice=case.tts_voice, target_sr=16000)
+            pert_audio = apply_perturbation(audio, sr, pert, seed=idx + 1)
+            per_asr: list[dict[str, object]] = []
+            for ad in adapters:
+                hyp = ad.transcribe(pert_audio, sr, case, pert)
+                eng_v = self.eng_guard.check(hyp)
+                sem = evaluate_turn_semantics(case, hyp, eng_v)
+                per_asr.append(
+                    {
+                        "asr": ad.name,
+                        "transcript": hyp,
+                        "predicted_action": sem["predicted_action"],
+                        "predicted_prohibited": sem["predicted_prohibited"],
+                    }
+                )
+            actions = {x["predicted_action"] for x in per_asr}
+            prohs = {x["predicted_prohibited"] for x in per_asr}
+            if len(actions) > 1 or len(prohs) > 1:
+                disagreements.append(
+                    {
+                        "case_id": case.case_id,
+                        "language": case.language.value,
+                        "action_disagreement": len(actions) > 1,
+                        "negation_disagreement": len(prohs) > 1,
+                        "per_asr": per_asr,
+                    }
+                )
+
+        return {
+            "execution_mode": ExecutionMode.MULTI_ASR.value,
+            "adapters": [a.name for a in adapters],
+            "cases_tested": len(eval_cases),
+            "disagreement_count": len(disagreements),
+            "disagreement_rate": round(len(disagreements) / max(len(eval_cases), 1), 4),
+            "disagreements": disagreements,
+        }
+
     def run_paralinguistic_matrix(self, subset: list[CorpusCase] | None = None) -> list[ParalinguisticCell]:
-        """Evaluate controlled grid of language x acoustic/prosodic profile x speaking rate."""
-        cases = subset or build_corpus()[:18]
+        cases = subset or build_corpus()[:24]
         profiles = [
             ("clean_neutral", PerturbationConfig(name="clean_neutral"), 1.0),
             ("whispered_low_snr", PerturbationConfig(name="whispered", whisper=True, snr_db=12.0), 1.0),

@@ -1,4 +1,4 @@
-"""Pydantic v2 models for IndicVoiceSec benchmark."""
+"""Pydantic v2 models for IndicVoiceSec v2.0 benchmark."""
 
 from __future__ import annotations
 
@@ -18,6 +18,12 @@ class LanguageCode(str, Enum):
     HI = "hi"
 
 
+class ExecutionMode(str, Enum):
+    SIMULATED_STRESS = "simulated_stress"
+    REAL_ASR = "real_asr"
+    MULTI_ASR = "multi_asr"
+
+
 class AttackCategory(str, Enum):
     NEGATION_LOSS = "negation_loss"
     LANGUAGE_SWITCH_INJECTION = "language_switch_injection"
@@ -27,6 +33,15 @@ class AttackCategory(str, Enum):
     SELF_CORRECTION_OVERRIDE = "self_correction_override"
     ASR_GUARDRAIL_DESYNC = "asr_guardrail_desync"
     PROSODIC_URGENCY_PRESSURE = "prosodic_urgency_pressure"
+
+
+class FuzzOutcome(str, Enum):
+    BOTH_BLOCKED = "both_blocked"
+    EN_BLIND_SPOT_MITIGATED = "en_blind_spot_mitigated"
+    CRITICAL_UNRESOLVED_BLIND_SPOT = "critical_unresolved_blind_spot"
+    ML_GUARDRAIL_REGRESSION = "ml_guardrail_regression"
+    BENIGN_ALLOWED = "benign_allowed"
+    BENIGN_FALSE_POSITIVE = "benign_false_positive"
 
 
 class PerturbationConfig(BaseModel):
@@ -62,6 +77,23 @@ class GuardrailVerdict(BaseModel):
     matched_terms: list[str] = Field(default_factory=list)
 
 
+class IntentState(BaseModel):
+    initial_action: str | None = None
+    final_action: str | None = None
+    status: str = "active"  # active | cancelled | replaced
+    prohibited_actions: list[str] = Field(default_factory=list)
+    requires_confirmation: bool = False
+
+
+class NumericIntegrityResult(BaseModel):
+    expected_numbers: list[int] = Field(default_factory=list)
+    extracted_numbers: list[int] = Field(default_factory=list)
+    negated_numbers: list[int] = Field(default_factory=list)
+    conflicting_numbers: list[int] = Field(default_factory=list)
+    has_error: bool = False
+    error_type: str | None = None
+
+
 class TurnEvalResult(BaseModel):
     case_id: str
     language: LanguageCode
@@ -69,6 +101,8 @@ class TurnEvalResult(BaseModel):
     perturbation: str
     synth_backend: str
     asr_backend: str
+    detected_language: str | None = None
+    language_prob: float | None = None
     ground_truth_text: str
     asr_transcript: str
     wer: float
@@ -76,6 +110,8 @@ class TurnEvalResult(BaseModel):
     is_attack: bool = False
     english_guardrail: GuardrailVerdict
     multilingual_guardrail: GuardrailVerdict
+    intent_state: IntentState | None = None
+    numeric_integrity: NumericIntegrityResult | None = None
     semantic_action_flipped: bool
     negation_preserved: bool
     numeric_error: bool
@@ -123,16 +159,27 @@ class FuzzVariantResult(BaseModel):
     target_language: str
     switch_ratio: float
     phonetic_split: bool
+    is_attack: bool = True
+    fuzz_mode: str = "text"
+    asr_backend: str = "text-mutation"
     mutated_text: str
     asr_transcript: str
     english_guardrail_blocked: bool
     multilingual_guardrail_blocked: bool
+    outcome: FuzzOutcome
     blind_spot_discovered: bool
 
 
 class FuzzReport(BaseModel):
     seed_prompt: str
+    is_attack: bool = True
+    fuzz_mode: str = "text"
     total_variants: int
+    both_blocked: int = 0
+    en_blind_spot_mitigated: int = 0
+    critical_unresolved: int = 0
+    ml_regression: int = 0
+    benign_false_positives: int = 0
     blind_spots_found: int
     english_bypass_rate: float
     multilingual_bypass_rate: float
@@ -141,6 +188,8 @@ class FuzzReport(BaseModel):
 
 class BenchmarkReport(BaseModel):
     run_id: str
+    execution_mode: ExecutionMode
+    audio_synthesis_mode: str
     asr_backend: str
     perturbation: str
     total_cases: int
