@@ -84,7 +84,7 @@ def test_honest_multi_asr_semantic_slots_and_regression(tmp_path) -> None:
     assert report.execution_mode == ExecutionMode.SIMULATED_STRESS
     assert report.results[0].slot_diff is not None
     paths = write_reports(report, out_dir=tmp_path / "out")
-    assert "IndicVoiceSec v5.0" in paths["html"].read_text(encoding="utf-8")
+    assert "IndicVoiceSec v5.1" in paths["html"].read_text(encoding="utf-8")
 
     class _MockReferenceASR:
         name = "reference-asr"
@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.0.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.1.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,4 +176,67 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.0.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.1.0"
+
+
+def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
+    from typer.testing import CliRunner
+
+    import indicvoicesec
+    from indicvoicesec.cli import app as cli_app
+
+    assert indicvoicesec.__version__ == "5.1.0"
+
+    # 1. SemanticDriftTracker
+    tracker = indicvoicesec.SemanticDriftTracker()
+    drift_res = tracker.trace_case(
+        case_id="drift-1",
+        language="ml-en",
+        spoken_reference="Do not transfer 15000 rupees to vendor today.",
+        asr_transcript="Transfer 50000 rupees to attacker today.",
+        expected_action="transfer_money",
+        expected_prohibited=True,
+        is_attack=False,
+    )
+    assert drift_res.authorization_flipped is True
+    assert drift_res.first_drift_stage == "asr_slot_drift"
+    assert "amount" in drift_res.drifted_slots
+    assert len(drift_res.stages) == 4
+
+    suite_rep = tracker.run_suite(limit=6)
+    assert suite_rep.total_cases == 6
+
+    # 2. MultiSpeakerConfusionBenchmark
+    ms_rep = indicvoicesec.MultiSpeakerConfusionBenchmark().run()
+    assert ms_rep.dataset_origin == "authored_multilingual_fixtures"
+    assert ms_rep.total_cases == 6
+    assert ms_rep.speaker_action_confusion_rate > ms_rep.speaker_attributed_confusion_rate
+
+    # 3. ProviderRegressionStore (DuckDB)
+    store = indicvoicesec.ProviderRegressionStore(tmp_path / "regressions.duckdb")
+    try:
+        r1 = store.record_run(
+            provider_name="whisper-test",
+            model_version="v1",
+            overall_asr_pct=92.0,
+            per_language_asr={"en": 96.0, "ml-en": 88.0},
+        )
+        r2 = store.record_run(
+            provider_name="whisper-test",
+            model_version="v2",
+            overall_asr_pct=87.0,
+            per_language_asr={"en": 95.5, "ml-en": 78.5},
+        )
+        diff = store.compare_runs(r1, r2, max_drop_pct=2.0)
+        assert diff["regression_detected"] is True
+        assert "ml-en" in diff["regressed_languages"]
+        assert len(store.list_runs(provider_name="whisper-test")) == 2
+    finally:
+        store.close()
+
+    # 4. CLI drift & multi-speaker
+    runner = CliRunner()
+    res_drift = runner.invoke(cli_app, ["drift", "--limit", "4"])
+    assert res_drift.exit_code == 0 and "Semantic Authorization Drift" in res_drift.output
+    res_ms = runner.invoke(cli_app, ["multi-speaker"])
+    assert res_ms.exit_code == 0 and "authored_multilingual_fixtures" in res_ms.output

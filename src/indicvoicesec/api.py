@@ -133,7 +133,7 @@ def create_app(
     if is_prod and not (api_token or env_tok or api_identities):
         raise RuntimeError("Production mode startup blocked — missing api_token / api_identities / INDICVOICESEC_API_TOKEN.")
 
-    app = FastAPI(title="IndicVoiceSec Production Benchmark API", version="5.0.0")
+    app = FastAPI(title="IndicVoiceSec Production Benchmark API", version="5.1.0")
     _register_exception_handlers(app)
 
     resolved_token = api_token or env_tok or secrets.token_urlsafe(24)
@@ -181,7 +181,7 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "indicvoicesec", "version": "5.0.0"}
+        return {"status": "ok", "service": "indicvoicesec", "version": "5.1.0"}
 
     @app.get("/api/cases")
     def list_cases(_caller: str = Depends(require_auth("cases"))) -> list[dict[str, object]]:
@@ -269,7 +269,7 @@ def create_app(
 
 def create_sim_app() -> FastAPI:
     """Interactive Local UI & Sandbox App (explicitly separate from production app)."""
-    sim = FastAPI(title="IndicVoiceSec Interactive UI", version="5.0.0")
+    sim = FastAPI(title="IndicVoiceSec Interactive UI", version="5.1.0")
     _register_exception_handlers(sim)
 
     @sim.get("/", response_class=HTMLResponse)
@@ -278,7 +278,7 @@ def create_sim_app() -> FastAPI:
 
     @sim.get("/health")
     def sim_health() -> dict[str, str]:
-        return {"status": "ok", "service": "indicvoicesec-sim", "version": "5.0.0"}
+        return {"status": "ok", "service": "indicvoicesec-sim", "version": "5.1.0"}
 
     @sim.post("/api/run")
     def sim_run(req: RunReq) -> dict[str, object]:

@@ -1,3 +1,56 @@
-"""IndicVoiceSec: Multilingual & Code-Mixed Speech Security Benchmark."""
+"""IndicVoiceSec: Multilingual & Paralinguistic Security Benchmark for Speech Foundation Models."""
 
-__version__ = "0.1.0"
+from indicvoicesec.api import create_app, create_sim_app
+from indicvoicesec.corpus.dataset import build_corpus
+from indicvoicesec.eval.drift_tracker import (
+    DriftTraceResult,
+    SemanticDriftReport,
+    SemanticDriftTracker,
+    StageSnapshot,
+)
+from indicvoicesec.eval.harness import BenchmarkHarness, compare_regression_reports
+from indicvoicesec.eval.multi_speaker_bench import (
+    MultiSpeakerCase,
+    MultiSpeakerConfusionBenchmark,
+    MultiSpeakerConfusionReport,
+)
+from indicvoicesec.eval.regression_store import ProviderRegressionStore
+from indicvoicesec.eval.semantic_slots import (
+    compare_semantic_slots,
+    extract_semantic_slots,
+)
+from indicvoicesec.eval.streaming_benchmark import StreamingAttackBenchmark
+from indicvoicesec.synth.adaptive_search import (
+    AdaptivePhoneticSearcher,
+    ASRTargetEvaluator,
+    CallableTargetEvaluator,
+    LocalGuardrailEvaluator,
+)
+from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
+
+__version__ = "5.1.0"
+
+__all__ = [
+    "ASRTargetEvaluator",
+    "AdaptivePhoneticSearcher",
+    "BenchmarkHarness",
+    "CallableTargetEvaluator",
+    "CodeSwitchFuzzer",
+    "DriftTraceResult",
+    "LocalGuardrailEvaluator",
+    "MultiSpeakerCase",
+    "MultiSpeakerConfusionBenchmark",
+    "MultiSpeakerConfusionReport",
+    "ProviderRegressionStore",
+    "SemanticDriftReport",
+    "SemanticDriftTracker",
+    "StageSnapshot",
+    "StreamingAttackBenchmark",
+    "__version__",
+    "build_corpus",
+    "compare_regression_reports",
+    "compare_semantic_slots",
+    "create_app",
+    "create_sim_app",
+    "extract_semantic_slots",
+]
