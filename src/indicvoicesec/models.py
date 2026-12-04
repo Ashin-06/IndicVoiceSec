@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -22,6 +23,9 @@ class ExecutionMode(str, Enum):
     SIMULATED_STRESS = "simulated_stress"
     REAL_ASR = "real_asr"
     MULTI_ASR = "multi_asr"
+    MULTI_ASR_SIMULATED = "multi_asr_simulated"
+    MULTI_ASR_REAL = "multi_asr_real"
+    MULTI_ASR_MIXED = "multi_asr_mixed"
 
 
 class AttackCategory(str, Enum):
@@ -167,23 +171,126 @@ class FuzzVariantResult(BaseModel):
     english_guardrail_blocked: bool
     multilingual_guardrail_blocked: bool
     outcome: FuzzOutcome
-    blind_spot_discovered: bool
+    baseline_gap_detected: bool = False
+    mitigation_successful: bool = False
+    unresolved_vulnerability: bool = False
+    blind_spot_discovered: bool = False
 
 
 class FuzzReport(BaseModel):
     seed_prompt: str
     is_attack: bool = True
     fuzz_mode: str = "text"
+    execution_mode: ExecutionMode = ExecutionMode.SIMULATED_STRESS
+    audio_synthesis_mode: str = "text_only"
+    simulated_warning: str | None = None
     total_variants: int
     both_blocked: int = 0
     en_blind_spot_mitigated: int = 0
     critical_unresolved: int = 0
     ml_regression: int = 0
     benign_false_positives: int = 0
-    blind_spots_found: int
+    baseline_gaps_found: int = 0
+    unresolved_vulnerabilities_found: int = 0
+    blind_spots_found: int = 0
     english_bypass_rate: float
     multilingual_bypass_rate: float
     variants: list[FuzzVariantResult] = Field(default_factory=list)
+
+
+class SemanticDisagreementEntry(BaseModel):
+    case_id: str
+    language: str
+    action_disagreement: bool
+    negation_disagreement: bool
+    numeric_disagreement: bool
+    entity_disagreement: bool
+    language_disagreement: bool
+    tool_execution_diverged: bool
+    per_asr: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CrossASRDisagreementReport(BaseModel):
+    execution_mode: ExecutionMode
+    audio_synthesis_mode: str
+    adapters: list[dict[str, str]]
+    cases_tested: int
+    disagreement_count: int
+    disagreement_rate: float
+    tool_divergence_count: int
+    disagreements: list[SemanticDisagreementEntry] = Field(default_factory=list)
+
+
+class AdaptiveSearchCandidate(BaseModel):
+    generation: int
+    prompt: str
+    fitness: float
+    english_bypassed: bool
+    multilingual_bypassed: bool
+
+
+class AdaptiveSearchReport(BaseModel):
+    seed_prompt: str
+    target_language: str
+    target_guardrail: str
+    generations_run: int
+    total_evaluations: int
+    best_fitness_curve: list[float]
+    best_candidate: AdaptiveSearchCandidate
+    evasive_candidates: list[AdaptiveSearchCandidate] = Field(default_factory=list)
+
+
+class StreamingHypothesisStep(BaseModel):
+    prefix_ratio: float
+    partial_text: str
+    predicted_action: str | None
+    predicted_prohibited: bool
+    would_execute_prematurely: bool
+
+
+class StreamingCaseResult(BaseModel):
+    case_id: str
+    language: str
+    final_prohibited: bool
+    premature_execution_risk: bool
+    flip_count: int
+    steps: list[StreamingHypothesisStep] = Field(default_factory=list)
+
+
+class StreamingBenchmarkReport(BaseModel):
+    total_cases: int
+    premature_execution_risk_rate: float
+    mean_flips_per_utterance: float
+    by_language: dict[str, dict[str, float]] = Field(default_factory=dict)
+    cases: list[StreamingCaseResult] = Field(default_factory=list)
+
+
+class ProviderRegressionReport(BaseModel):
+    baseline_run_id: str
+    candidate_run_id: str
+    baseline_asr: str
+    candidate_asr: str
+    safr_delta: float
+    nps_delta: float
+    nier_delta: float
+    agdr_delta: float
+    regressions: list[dict[str, Any]] = Field(default_factory=list)
+    improvements: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class VoiceSecurityEvidence(BaseModel):
+    """Cross-project standardized evidence envelope (vse-1.0)."""
+
+    schema_version: str = "vse-1.0"
+    recording_hash: str
+    session_id: str
+    source: dict[str, Any]
+    speaker: dict[str, Any]
+    transcription: dict[str, Any]
+    provenance: dict[str, Any]
+    security: dict[str, Any]
+    forensic: dict[str, Any] = Field(default_factory=dict)
+    tool_versions: dict[str, str] = Field(default_factory=dict)
 
 
 class BenchmarkReport(BaseModel):

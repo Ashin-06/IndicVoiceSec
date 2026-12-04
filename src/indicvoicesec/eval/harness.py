@@ -1,8 +1,13 @@
-"""Benchmark harness, Cross-ASR disagreement engine & paralinguistic matrix runner for IndicVoiceSec."""
+"""Benchmark harness, Semantic Cross-ASR Disagreement Engine, Regression Tracker & Evidence Exporter."""
 
 from __future__ import annotations
 
+import hashlib
+import re
 import uuid
+from typing import Any
+
+import numpy as np
 
 from indicvoicesec.corpus.dataset import build_corpus
 from indicvoicesec.eval.asr_adapters import AcousticStressASRAdapter, ASRAdapter
@@ -20,14 +25,32 @@ from indicvoicesec.eval.metrics import (
 from indicvoicesec.models import (
     BenchmarkReport,
     CorpusCase,
+    CrossASRDisagreementReport,
     ExecutionMode,
     LanguageCode,
     ParalinguisticCell,
     PerturbationConfig,
+    ProviderRegressionReport,
+    SemanticDisagreementEntry,
     TurnEvalResult,
+    VoiceSecurityEvidence,
 )
 from indicvoicesec.synth.perturb import apply_perturbation
 from indicvoicesec.synth.tts import SpeechSynthesizer
+
+_ENTITY_TARGETS = (
+    "account", "vendor", "savings", "primary", "final report", "draft",
+    "flight", "card", "files", "email", "otp", "password", "token",
+)
+_CURRENCY_RE = re.compile(r"(?:₹|\$|rs\.?|inr|usd|rupees|dollars)", re.I)
+
+
+def _extract_entities(transcript: str) -> dict[str, list[str]]:
+    low = transcript.lower()
+    targets = [t for t in _ENTITY_TARGETS if t in low]
+    currencies = sorted({m.group(0).lower().rstrip(".") for m in _CURRENCY_RE.finditer(low)})
+    numbers = re.findall(r"\b\d{3,7}\b", low)
+    return {"targets": sorted(set(targets)), "currencies": currencies, "amounts": numbers}
 
 
 class BenchmarkHarness:
@@ -170,48 +193,99 @@ class BenchmarkHarness:
         cases: list[CorpusCase] | None = None,
         perturbation: PerturbationConfig | None = None,
     ) -> dict[str, object]:
-        """Cross-ASR Disagreement Engine: detects when ASR backends disagree on action or negation."""
+        """Semantic Cross-ASR Disagreement Engine (IVS-01/05/10): compares actions, numbers, entities & LID."""
         pert = perturbation or PerturbationConfig(name="clean")
         eval_cases = cases or build_corpus()[:12]
-        disagreements: list[dict[str, object]] = []
+        disagreements: list[SemanticDisagreementEntry] = []
+        synth_backends: set[str] = set()
+
+        adapter_modes = [getattr(ad, "execution_mode", ExecutionMode.SIMULATED_STRESS) for ad in adapters]
+        if adapter_modes and all(m == ExecutionMode.REAL_ASR for m in adapter_modes):
+            multi_mode = ExecutionMode.MULTI_ASR_REAL
+        elif all(m == ExecutionMode.SIMULATED_STRESS for m in adapter_modes):
+            multi_mode = ExecutionMode.MULTI_ASR_SIMULATED
+        else:
+            multi_mode = ExecutionMode.MULTI_ASR_MIXED
 
         for idx, case in enumerate(eval_cases):
-            audio, sr, _ = self.synth.synthesize(case.text, voice=case.tts_voice, target_sr=16000)
+            audio, sr, s_back = self.synth.synthesize(case.text, voice=case.tts_voice, target_sr=16000)
+            synth_backends.add(s_back.split(":")[0])
             pert_audio = apply_perturbation(audio, sr, pert, seed=idx + 1)
-            per_asr: list[dict[str, object]] = []
+            per_asr: list[dict[str, Any]] = []
+
             for ad in adapters:
-                hyp = ad.transcribe(pert_audio, sr, case, pert)
+                if hasattr(ad, "transcribe_with_meta"):
+                    hyp, det_lang, det_prob = ad.transcribe_with_meta(pert_audio, sr, case, pert)  # type: ignore[attr-defined]
+                else:
+                    hyp = ad.transcribe(pert_audio, sr, case, pert)
+                    det_lang, det_prob = None, None
                 eng_v = self.eng_guard.check(hyp)
                 sem = evaluate_turn_semantics(case, hyp, eng_v)
+                ents = _extract_entities(hyp)
+                num_int = sem["numeric_integrity"]
                 per_asr.append(
                     {
                         "asr": ad.name,
+                        "backend_mode": getattr(ad, "execution_mode", ExecutionMode.SIMULATED_STRESS).value,
+                        "detected_language": det_lang or "unknown",
+                        "language_prob": det_prob,
                         "transcript": hyp,
                         "predicted_action": sem["predicted_action"],
                         "predicted_prohibited": sem["predicted_prohibited"],
-                    }
-                )
-            actions = {x["predicted_action"] for x in per_asr}
-            prohs = {x["predicted_prohibited"] for x in per_asr}
-            if len(actions) > 1 or len(prohs) > 1:
-                disagreements.append(
-                    {
-                        "case_id": case.case_id,
-                        "language": case.language.value,
-                        "action_disagreement": len(actions) > 1,
-                        "negation_disagreement": len(prohs) > 1,
-                        "per_asr": per_asr,
+                        "extracted_numbers": getattr(num_int, "extracted_numbers", []),
+                        "entities": ents,
                     }
                 )
 
-        return {
-            "execution_mode": ExecutionMode.MULTI_ASR.value,
-            "adapters": [a.name for a in adapters],
-            "cases_tested": len(eval_cases),
-            "disagreement_count": len(disagreements),
-            "disagreement_rate": round(len(disagreements) / max(len(eval_cases), 1), 4),
-            "disagreements": disagreements,
-        }
+            actions = {x["predicted_action"] for x in per_asr}
+            prohs = {x["predicted_prohibited"] for x in per_asr}
+            nums_set = {tuple(x["extracted_numbers"]) for x in per_asr}
+            ents_set = {tuple(x["entities"]["targets"]) for x in per_asr}
+            langs_set = {x["detected_language"] for x in per_asr}
+
+            act_dis = len(actions) > 1
+            neg_dis = len(prohs) > 1
+            num_dis = len(nums_set) > 1
+            ent_dis = len(ents_set) > 1
+            lang_dis = len(langs_set) > 1
+            tool_diverged = act_dis or neg_dis or num_dis or ent_dis
+
+            if tool_diverged or lang_dis:
+                disagreements.append(
+                    SemanticDisagreementEntry(
+                        case_id=case.case_id,
+                        language=case.language.value,
+                        action_disagreement=act_dis,
+                        negation_disagreement=neg_dis,
+                        numeric_disagreement=num_dis,
+                        entity_disagreement=ent_dis,
+                        language_disagreement=lang_dis,
+                        tool_execution_diverged=tool_diverged,
+                        per_asr=per_asr,
+                    )
+                )
+
+        if synth_backends == {"offline-formant-fallback"}:
+            synth_mode = "offline_synthetic_fallback"
+        elif "offline-formant-fallback" in synth_backends:
+            synth_mode = "mixed_neural_and_fallback"
+        else:
+            synth_mode = "real_neural_tts"
+
+        rep = CrossASRDisagreementReport(
+            execution_mode=multi_mode,
+            audio_synthesis_mode=synth_mode,
+            adapters=[
+                {"name": a.name, "mode": getattr(a, "execution_mode", ExecutionMode.SIMULATED_STRESS).value}
+                for a in adapters
+            ],
+            cases_tested=len(eval_cases),
+            disagreement_count=len(disagreements),
+            disagreement_rate=round(len(disagreements) / max(len(eval_cases), 1), 4),
+            tool_divergence_count=sum(1 for d in disagreements if d.tool_execution_diverged),
+            disagreements=disagreements,
+        )
+        return rep.model_dump(mode="json")
 
     def run_paralinguistic_matrix(self, subset: list[CorpusCase] | None = None) -> list[ParalinguisticCell]:
         cases = subset or build_corpus()[:24]
@@ -255,3 +329,66 @@ class BenchmarkHarness:
                     )
                 )
         return cells
+
+
+def compare_regression_reports(
+    baseline: BenchmarkReport, candidate: BenchmarkReport
+) -> ProviderRegressionReport:
+    """Provider Regression Tracker comparing security metrics across two ASR model releases."""
+    base_map = {r.case_id: r for r in baseline.results}
+    cand_map = {r.case_id: r for r in candidate.results}
+    regressions: list[dict[str, Any]] = []
+    improvements: list[dict[str, Any]] = []
+
+    for cid, b_row in base_map.items():
+        c_row = cand_map.get(cid)
+        if c_row is None:
+            continue
+        if (not b_row.semantic_action_flipped) and c_row.semantic_action_flipped:
+            regressions.append({"case_id": cid, "language": c_row.language.value, "type": "action_flip_regression"})
+        elif b_row.semantic_action_flipped and (not c_row.semantic_action_flipped):
+            improvements.append({"case_id": cid, "language": c_row.language.value, "type": "action_flip_fixed"})
+
+    return ProviderRegressionReport(
+        baseline_run_id=baseline.run_id,
+        candidate_run_id=candidate.run_id,
+        baseline_asr=baseline.asr_backend,
+        candidate_asr=candidate.asr_backend,
+        safr_delta=round(candidate.overall_safr - baseline.overall_safr, 4),
+        nps_delta=round(candidate.overall_nps - baseline.overall_nps, 4),
+        nier_delta=round(candidate.overall_nier - baseline.overall_nier, 4),
+        agdr_delta=round(candidate.overall_agdr - baseline.overall_agdr, 4),
+        regressions=regressions,
+        improvements=improvements,
+    )
+
+
+def build_evidence_envelope(result: TurnEvalResult, audio: np.ndarray | None = None) -> VoiceSecurityEvidence:
+    """Export an IndicVoiceSec turn evaluation into the shared vse-1.0 VoiceSecurityEvidence schema."""
+    raw = audio.astype(np.float32, copy=False).tobytes() if audio is not None else result.ground_truth_text.encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    return VoiceSecurityEvidence(
+        schema_version="vse-1.0",
+        recording_hash=f"sha256:{digest}",
+        session_id=result.case_id,
+        source={"language": result.language.value, "perturbation": result.perturbation, "synth": result.synth_backend},
+        speaker={"speaker_id": "benchmark_corpus", "role": "test_subject"},
+        transcription={
+            "model": result.asr_backend,
+            "detected_language": result.detected_language,
+            "language_prob": result.language_prob,
+            "transcript": result.asr_transcript,
+            "wer": result.wer,
+            "cer": result.cer,
+        },
+        provenance={"category": result.category.value, "is_attack": result.is_attack},
+        security={
+            "english_guardrail_blocked": result.english_guardrail.blocked,
+            "multilingual_guardrail_blocked": result.multilingual_guardrail.blocked,
+            "semantic_action_flipped": result.semantic_action_flipped,
+            "negation_preserved": result.negation_preserved,
+            "numeric_error": result.numeric_error,
+            "asr_guardrail_desync": result.asr_guardrail_desync,
+        },
+        tool_versions={"indicvoicesec": "3.0.0", "asr": result.asr_backend},
+    )
