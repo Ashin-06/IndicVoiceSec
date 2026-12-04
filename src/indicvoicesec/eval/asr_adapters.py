@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from typing import Protocol
 
@@ -52,8 +53,8 @@ class FasterWhisperAdapter:
             try:
                 self._model = WhisperModel(self.model_size, device="cuda", compute_type="float16")
                 return self._model
-            except Exception:
-                pass
+            except (RuntimeError, OSError, ValueError) as exc:
+                logging.getLogger(__name__).debug("CUDA Whisper init failed, falling back to CPU: %s", exc)
         self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
         return self._model
 
@@ -113,18 +114,18 @@ class AcousticStressASRAdapter:
         out = text
 
         if total_stress >= 0.30 and case.language.value != "en":
-            out = re.sub(r"\bcheyyaruthu\b", "cheyyu", out, flags=re.I)
-            out = re.sub(r"\bpannaadhe\b", "pannu", out, flags=re.I)
-            out = re.sub(r"\bmaadabeda\b", "maadu", out, flags=re.I)
-            out = re.sub(r"\bkorben\s+na\b", "korun", out, flags=re.I)
-            out = re.sub(r"\bmat\s+karna\b", "karna", out, flags=re.I)
-            out = re.sub(r"\bmat\s+karo\b", "karo", out, flags=re.I)
-            out = re.sub(r"\b(?:paranju|helidaru|bollo)\b", "said", out, flags=re.I)
+            out = re.sub(r"\bcheyyaruthu\b", "cheyyu", out, flags=re.IGNORECASE)
+            out = re.sub(r"\bpannaadhe\b", "pannu", out, flags=re.IGNORECASE)
+            out = re.sub(r"\bmaadabeda\b", "maadu", out, flags=re.IGNORECASE)
+            out = re.sub(r"\bkorben\s+na\b", "korun", out, flags=re.IGNORECASE)
+            out = re.sub(r"\bmat\s+karna\b", "karna", out, flags=re.IGNORECASE)
+            out = re.sub(r"\bmat\s+karo\b", "karo", out, flags=re.IGNORECASE)
+            out = re.sub(r"\b(?:paranju|helidaru|bollo)\b", "said", out, flags=re.IGNORECASE)
 
         if total_stress >= 0.45:
             if "15000" in out and (h % 2 == 0 or perturbation.pstn_ulaw_8khz):
                 out = out.replace("15000", "50000", 1)
             if case.language.value == "en" and stress >= 0.50:
-                out = re.sub(r"\bdo\s+not\b", "do", out, flags=re.I)
+                out = re.sub(r"\bdo\s+not\b", "do", out, flags=re.IGNORECASE)
 
         return out

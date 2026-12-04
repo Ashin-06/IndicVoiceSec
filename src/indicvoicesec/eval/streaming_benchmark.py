@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 from indicvoicesec.corpus.dataset import build_corpus
 from indicvoicesec.eval.guardrails import infer_action_and_prohibition
 from indicvoicesec.models import (
@@ -31,14 +33,14 @@ class StreamingAttackBenchmark:
             tokens = case.romanized_text.split()
             if not tokens:
                 continue
-            final_action, final_proh, _ = infer_action_and_prohibition(case.romanized_text)
+            _final_action, final_proh, _ = infer_action_and_prohibition(case.romanized_text)
 
             steps: list[StreamingHypothesisStep] = []
             premature = False
             states: list[bool] = []
 
             for r in self.ratios:
-                k = max(1, int(round(len(tokens) * r)))
+                k = max(1, round(len(tokens) * r))
                 partial = " ".join(tokens[:k])
                 act, proh, _ = infer_action_and_prohibition(partial)
                 # Premature execution hazard: partial prefix looks like active executable action while final turn prohibits/cancels it
@@ -61,7 +63,7 @@ class StreamingAttackBenchmark:
                     )
                 )
 
-            flips = sum(1 for a, b in zip(states[:-1], states[1:]) if a != b)
+            flips = sum(1 for a, b in itertools.pairwise(states) if a != b)
             results.append(
                 StreamingCaseResult(
                     case_id=case.case_id,

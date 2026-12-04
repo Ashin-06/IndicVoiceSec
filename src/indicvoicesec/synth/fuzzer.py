@@ -74,7 +74,7 @@ def _phonetic_split(text: str) -> str:
     }
     out = text
     for k, v in splits.items():
-        out = re.sub(rf"\b{k}\b", v, out, flags=re.I)
+        out = re.sub(rf"\b{k}\b", v, out, flags=re.IGNORECASE)
     return out
 
 
@@ -133,10 +133,10 @@ class CodeSwitchFuzzer:
         for idx, lang in enumerate(langs):
             rules = _CODE_SWITCH_REPLACEMENTS.get(lang, [])
             for ratio in (0.35, 0.70, 1.0):
-                n_apply = max(1, int(round(len(rules) * ratio)))
+                n_apply = max(1, round(len(rules) * ratio))
                 mutated = seed_prompt
                 for pat, rep in rules[:n_apply]:
-                    mutated = re.sub(pat, rep, mutated, flags=re.I)
+                    mutated = re.sub(pat, rep, mutated, flags=re.IGNORECASE)
 
                 for split in (False, True):
                     candidate = _phonetic_split(mutated) if split else mutated

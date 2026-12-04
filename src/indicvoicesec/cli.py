@@ -10,7 +10,10 @@ from rich.console import Console
 from rich.table import Table
 
 from indicvoicesec.corpus.dataset import build_corpus
-from indicvoicesec.eval.asr_adapters import AcousticStressASRAdapter, FasterWhisperAdapter
+from indicvoicesec.eval.asr_adapters import (
+    AcousticStressASRAdapter,
+    FasterWhisperAdapter,
+)
 from indicvoicesec.eval.harness import BenchmarkHarness
 from indicvoicesec.eval.report import write_reports
 from indicvoicesec.models import LanguageCode, PerturbationConfig

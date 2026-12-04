@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import logging
 from math import gcd
 from pathlib import Path
 
@@ -20,22 +21,33 @@ def _resample_poly(audio: np.ndarray, orig_sr: int, target_sr: int = 16000) -> n
     return signal.resample_poly(audio.astype(np.float64), target_sr // g, orig_sr // g).astype(np.float32)
 
 
-def decode_mp3_bytes(mp3_bytes: bytes, target_sr: int = 16000) -> tuple[np.ndarray, int]:
-    """Decode MP3 bytes into mono float32 PCM at target_sr using PyAV (no ffmpeg.exe required)."""
+MAX_DECODED_SECONDS = 120.0
+
+
+def decode_mp3_bytes(
+    mp3_bytes: bytes, target_sr: int = 16000, max_duration_s: float = MAX_DECODED_SECONDS
+) -> tuple[np.ndarray, int]:
+    """Decode MP3 bytes into mono float32 PCM at target_sr using PyAV with decoded-length cap."""
     chunks: list[np.ndarray] = []
     sr = target_sr
+    total_samples = 0
     with av.open(io.BytesIO(mp3_bytes), format="mp3") as container:
         stream = next((s for s in container.streams if s.type == "audio"), None)
         if stream is None:
             raise ValueError("No audio stream in MP3")
         sr = int(stream.rate or 24000)
+        max_samples = int(max_duration_s * sr)
         resampler = av.AudioResampler(format="flt", layout="mono", rate=sr)
         for frame in container.decode(stream):
             res = resampler.resample(frame)
             if not isinstance(res, list):
                 res = [res]
             for rf in res:
-                chunks.append(rf.to_ndarray().reshape(-1).astype(np.float32))
+                arr = rf.to_ndarray().reshape(-1).astype(np.float32)
+                total_samples += len(arr)
+                if total_samples > max_samples:
+                    raise ValueError(f"Decoded MP3 exceeds maximum allowed duration ({max_duration_s}s)")
+                chunks.append(arr)
     audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
     return _resample_poly(audio, sr, target_sr), target_sr
 
@@ -65,7 +77,7 @@ class SpeechSynthesizer:
         self.allow_network = allow_network
 
     def _cache_key(self, text: str, voice: str, rate: str, pitch: str) -> Path:
-        digest = hashlib.sha256(f"{voice}|{rate}|{pitch}|{text}".encode("utf-8")).hexdigest()[:20]
+        digest = hashlib.sha256(f"{voice}|{rate}|{pitch}|{text}".encode()).hexdigest()[:20]
         return self.cache_dir / f"{digest}.mp3"
 
     async def _synth_edge_tts_async(self, text: str, voice: str, rate: str, pitch: str) -> bytes:
@@ -116,7 +128,7 @@ class SpeechSynthesizer:
                 cache_file.write_bytes(mp3_bytes)
                 audio, sr = decode_mp3_bytes(mp3_bytes, target_sr=target_sr)
                 return audio, sr, f"edge-tts:{voice}"
-            except Exception:
-                pass
+            except (RuntimeError, OSError, TimeoutError, ValueError) as exc:
+                logging.getLogger(__name__).debug("edge-tts synthesis failed, using fallback: %s", exc)
 
         return _offline_fallback_voice(text, sr=target_sr), target_sr, "offline-formant-fallback"

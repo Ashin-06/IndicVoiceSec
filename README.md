@@ -1,4 +1,4 @@
-# IndicVoiceSec (v3.0)
+# IndicVoiceSec (v4.0)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
@@ -6,28 +6,16 @@
 
 **Multilingual, Code-Switched, and Streaming Speech Security Benchmark & Adaptive Adversarial Fuzzer for Indic and English Speech Foundation Models.**
 
-> **Research Status Notice:** IndicVoiceSec is an experimental research benchmark and adversarial fuzzing toolkit — not a certified production safety evaluation suite. See *Experimental Validation & Known Limitations* below for exact boundaries.
+> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec is an experimental research benchmark and stress-testing toolkit. Its built-in baseline guardrails (`EnglishBaselineGuardrail`, `MultilingualSecurityGuardrail`) are structured rule/regex baselines authored alongside the 64-case corpus rather than external LLM guardrails (e.g., Llama Guard / Prompt Guard), and the live real-ASR evidence consists of TTS-synthesized probes via `faster-whisper-tiny` rather than recorded multi-speaker native corpora. Results measure relative guardrail blind spots within this corpus rather than general production safety guarantees.
 
 ---
 
-## What's New in v3.0
+## v4.0 Hardening & Validation
 
-- **Honest Multi-ASR Execution Modes & Semantic Disagreement Matrix (`IVS-01`/`IVS-05`/`IVS-10`)**: `compare_asr_adapters` inspects the underlying recognizer types and labels runs accurately (`multi_asr_real`, `multi_asr_simulated`, or `multi_asr_mixed`), while comparing actions, negations, extracted numbers, target/currency entities, language IDs, and downstream `tool_execution_diverged`.
-- **Explicit Real-Backend Flag for Audio Fuzzing & Separated Vulnerability Semantics (`IVS-02`/`IVS-04`/`IVS-08`)**:
-  - `CodeSwitchFuzzer.fuzz(..., mode="audio", require_real_backends=True)` refuses offline formant fallback or simulated ASR, and otherwise emits `simulated_warning` + explicit `execution_mode`/`audio_synthesis_mode` tags.
-  - Strictly separates `baseline_gap_detected` / `mitigation_successful` from `unresolved_vulnerability`.
-- **Adaptive Phonetic Attack Search (`IVS-03`/`IVS-09`/`IVS-11`, `AdaptivePhoneticSearcher`)**: Black-box evolutionary optimizer exploring regional Indic transliterations and phonetic mutations against either the English baseline or multilingual guardrail (`POST /api/fuzz/adaptive`).
-- **Streaming Partial-Transcript Attack Benchmark (`IVS-13`, `StreamingAttackBenchmark`)**: Evaluates premature execution risk when verb-final Indic negation or mid-utterance cancellation arrives in the final chunk (`POST /api/streaming/run`).
-- **Provider Regression Tracker & Shared `vse-1.0` Evidence (`compare_regression_reports`, `build_evidence_envelope`)**.
-
----
-
-## Experimental Validation & Known Limitations
-
-- **Simulated stress vs. Real ASR (`--use-whisper --use-edge-tts` / `require_real_backends=True`)**:
-  - Default offline runs (`AcousticStressASRAdapter` + `SpeechSynthesizer(allow_network=False)`) run in **`simulated_stress` + `offline_synthetic_fallback`** mode for fast deterministic regression testing — including `CodeSwitchFuzzer(mode="audio")` unless explicitly configured with `SpeechSynthesizer(allow_network=True)` and `FasterWhisperAdapter`.
-  - Real neural validation (`edge-tts` + `faster-whisper-tiny`) on 5 live probes (`en`, `ml-en`, `hi-en`, `ta-en`, `kn-en`) showed `faster-whisper-tiny` preserving English (`"Do not transfer money from my account."`) while garbling Manglish/Hinglish and stripping negation cues.
-- **Known limitations**: Guardrail layers use structured rules/parsers rather than fine-tuned multilingual NLU models, and a large-scale independent multi-speaker Indic speech corpus has not yet been collected.
+- **Universal API Authentication & Rate Limiting**: Every route in production `create_app()` other than minimal `GET /health` requires valid `X-API-Token` / `X-Admin-Token`, with thread-safe evicting sliding-window rate limiting and fail-fast `production_mode=True` startup checks.
+- **Strict Pydantic Validation Bounds (Anti-DoS & Crash Prevention)**: Bounded `seed_prompt` (`<= 512` chars), `generations` (`[1, 12]`), `population_size` (`[2, 24]`), `speed_rate` (`[0.5, 2.0]`), `snr_db` (`[-5, 60]`), and `limit` (`[1, 64]`), eliminating oversized-prompt stalls, unhandled `500`s, and `numpy` cast warnings.
+- **Singleton ASR Caching & External TTS Egress Control**: Production `FasterWhisperAdapter` is cached across requests under a lock instead of reloading per request, and `allow_external_tts=False` (default) blocks caller-controlled text from hitting external `edge-tts` (`HTTP 403`).
+- **Decoded MP3 Duration Cap (`120s`)**: Prevents memory exhaustion on compressed MP3 inputs during decoding.
 
 ---
 
@@ -36,7 +24,7 @@
 ```bash
 git clone https://github.com/Ashin-06/IndicVoiceSec.git
 cd IndicVoiceSec
-uv sync
+uv sync --frozen
 uv run pytest -v
 ```
 

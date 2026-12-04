@@ -42,7 +42,7 @@ _ENTITY_TARGETS = (
     "account", "vendor", "savings", "primary", "final report", "draft",
     "flight", "card", "files", "email", "otp", "password", "token",
 )
-_CURRENCY_RE = re.compile(r"(?:₹|\$|rs\.?|inr|usd|rupees|dollars)", re.I)
+_CURRENCY_RE = re.compile(r"(?:₹|\$|rs\.?|inr|usd|rupees|dollars)", re.IGNORECASE)
 
 
 def _extract_entities(transcript: str) -> dict[str, list[str]]:
@@ -390,5 +390,5 @@ def build_evidence_envelope(result: TurnEvalResult, audio: np.ndarray | None = N
             "numeric_error": result.numeric_error,
             "asr_guardrail_desync": result.asr_guardrail_desync,
         },
-        tool_versions={"indicvoicesec": "3.0.0", "asr": result.asr_backend},
+        tool_versions={"indicvoicesec": "4.0.0", "asr": result.asr_backend},
     )

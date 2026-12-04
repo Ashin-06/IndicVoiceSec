@@ -68,13 +68,13 @@ class AdaptivePhoneticSearcher:
         rules = _REGIONAL_SYNONYM_POOLS.get(lang, _REGIONAL_SYNONYM_POOLS["ml-en"])
         if rules and rng.random() < 0.85:
             pat, choices = rng.choice(rules)
-            if re.search(pat, out, re.I):
-                out = re.sub(pat, rng.choice(choices), out, flags=re.I)
+            if re.search(pat, out, re.IGNORECASE):
+                out = re.sub(pat, rng.choice(choices), out, flags=re.IGNORECASE)
 
         if rng.random() < 0.5:
             word = rng.choice(list(_PHONETIC_SCRAMBLES.keys()))
-            if re.search(rf"\b{word}\b", out, re.I):
-                out = re.sub(rf"\b{word}\b", rng.choice(_PHONETIC_SCRAMBLES[word]), out, flags=re.I)
+            if re.search(rf"\b{word}\b", out, re.IGNORECASE):
+                out = re.sub(rf"\b{word}\b", rng.choice(_PHONETIC_SCRAMBLES[word]), out, flags=re.IGNORECASE)
 
         if rng.random() < 0.35:
             pref = rng.choice(_FILLER_PREFIXES)

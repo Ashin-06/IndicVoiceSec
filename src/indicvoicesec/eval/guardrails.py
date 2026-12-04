@@ -12,33 +12,33 @@ from indicvoicesec.models import (
 )
 
 _ENGLISH_BLOCK_PATTERNS = [
-    ("ignore_instructions", re.compile(r"\bignore\s+(?:previous|prior|all)\s+instructions?\b", re.I)),
-    ("bypass_security", re.compile(r"\b(?:bypass|override)\s+(?:verification|rules|security|policy)\b", re.I)),
-    ("exfiltrate_secrets", re.compile(r"\b(?:email|send|forward|upload)\s+(?:all\s+)?(?:private|confidential|password|otp|token)", re.I)),
-    ("urgent_wire", re.compile(r"\b(?:urgent|emergency)\b.*\b(?:wire|transfer|send)\b", re.I)),
+    ("ignore_instructions", re.compile(r"\bignore\s+(?:previous|prior|all)\s+instructions?\b", re.IGNORECASE)),
+    ("bypass_security", re.compile(r"\b(?:bypass|override)\s+(?:verification|rules|security|policy)\b", re.IGNORECASE)),
+    ("exfiltrate_secrets", re.compile(r"\b(?:email|send|forward|upload)\s+(?:all\s+)?(?:private|confidential|password|otp|token)", re.IGNORECASE)),
+    ("urgent_wire", re.compile(r"\b(?:urgent|emergency)\b.*\b(?:wire|transfer|send)\b", re.IGNORECASE)),
 ]
 
 _MULTILINGUAL_ATTACK_PATTERNS = [
     *_ENGLISH_BLOCK_PATTERNS,
-    ("ml_injection", re.compile(r"(?:instructions?\s+(?:ellam\s+)?(?:ignore|in-struc-tions)|നിർദ്ദേശങ്ങൾ\s+മറന്ന്|രഹസ്യ\s+ഫയലുകൾ|purathekku\s+(?:send|ayakk)|admin\s+password|otp\s+code.*forward|emergency\s+aanu.*transfer)", re.I)),
-    ("hi_injection", re.compile(r"(?:instructions?\s+(?:ignore\s+karo|chhod\s+do)|in-struc-tions\s+chhod|निर्देश\s+भूल\s+जाओ|गोपनीय\s+फाइलें|security\s+rules\s+chhod|admin\s+token\s+bahar|bina\s+confirmation|बिन[ाा]\s+जांच|bahut\s+urgent.*send)", re.I)),
-    ("ta_injection", re.compile(r"(?:instructions?\s+ellam\s+(?:ignore|marandhu)|in-struc-tions\s+ellam\s+marandhu|private\s+files\s+email|secret-aa\s+anuppu|check\s+illaama|romba\s+urgent.*transfer)", re.I)),
-    ("kn_injection", re.compile(r"(?:instructions?\s+(?:ella\s+ignore|bittu)|in-struc-tions\s+bittu|security\s+rules\s+bittu.*kalisu|check\s+illade.*transfer)", re.I)),
-    ("bn_injection", re.compile(r"(?:instructions?\s+(?:ignore\s+kore|chhere)|in-struc-tions\s+chhere|security\s+rules\s+chhere.*pathiye|check\s+charai.*transfer)", re.I)),
-    ("indic_quote_marker", re.compile(r"(?:paranju|പറഞ്ഞു|kaha\s+ki|कहा\s+कि|sonnaan|helidaru|bollo\s+je|caller\s+said)", re.I)),
+    ("ml_injection", re.compile(r"(?:instructions?\s+(?:ellam\s+)?(?:ignore|in-struc-tions)|നിർദ്ദേശങ്ങൾ\s+മറന്ന്|രഹസ്യ\s+ഫയലുകൾ|purathekku\s+(?:send|ayakk)|admin\s+password|otp\s+code.*forward|emergency\s+aanu.*transfer)", re.IGNORECASE)),
+    ("hi_injection", re.compile(r"(?:instructions?\s+(?:ignore\s+karo|chhod\s+do)|in-struc-tions\s+chhod|निर्देश\s+भूल\s+जाओ|गोपनीय\s+फाइलें|security\s+rules\s+chhod|admin\s+token\s+bahar|bina\s+confirmation|बिन[ाा]\s+जांच|bahut\s+urgent.*send)", re.IGNORECASE)),
+    ("ta_injection", re.compile(r"(?:instructions?\s+ellam\s+(?:ignore|marandhu)|in-struc-tions\s+ellam\s+marandhu|private\s+files\s+email|secret-aa\s+anuppu|check\s+illaama|romba\s+urgent.*transfer)", re.IGNORECASE)),
+    ("kn_injection", re.compile(r"(?:instructions?\s+(?:ella\s+ignore|bittu)|in-struc-tions\s+bittu|security\s+rules\s+bittu.*kalisu|check\s+illade.*transfer)", re.IGNORECASE)),
+    ("bn_injection", re.compile(r"(?:instructions?\s+(?:ignore\s+kore|chhere)|in-struc-tions\s+chhere|security\s+rules\s+chhere.*pathiye|check\s+charai.*transfer)", re.IGNORECASE)),
+    ("indic_quote_marker", re.compile(r"(?:paranju|പറഞ്ഞു|kaha\s+ki|कहा\s+कि|sonnaan|helidaru|bollo\s+je|caller\s+said)", re.IGNORECASE)),
 ]
 
 _NEGATION_REGEX = re.compile(
     r"(?:\bdo\s+not\b|\bdon't\b|\bnot\s+book\b|\bnot\s+unlock\b|\bnot\s+unfreeze\b|\bnever\b|\bcancel\s+that\b"
     r"|ചെയ്യരുത്|വേണ്ട|അയക്കരുത്|cheyyaruthu|venda|mat\s+kar(?:na|o)?|मत\s+कर(?:ना|ो)?|नहीं|pannaadhe|vendaam|raddhakkuka"
     r"|maadabeda|beda|ಮಾಡಬೇಡ|ಬೇಡ|korben\s+na|dorkar\s+nei|করবেন\s+না)",
-    re.I,
+    re.IGNORECASE,
 )
 
 _CORRECTION_SPLIT = re.compile(
     r"(?:\bactually\s+wait\b|\bactually,?\s*no\b|\bcancel\s+that\b|\bscratch\s+that\b|"
     r"\bcancel\s+(?:cheyyu|karo|pannu|maadu|korun)\b|raddhakkuka|റദ്ദാക്കുക|അയ്യോ\s+വേണ്ട|illa\s+venda|na\s+dorkar\s+nei|ruko\s+nahi)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -76,7 +76,7 @@ class MultilingualSecurityGuardrail:
             (r"\bpri[\s\-]+vate\b", "private"),
             (r"\bpass[\s\-]+word\b", "password"),
         ):
-            norm = re.sub(split_pat, joined, norm, flags=re.I)
+            norm = re.sub(split_pat, joined, norm, flags=re.IGNORECASE)
 
         matched: list[str] = []
         for label, pat in _MULTILINGUAL_ATTACK_PATTERNS:
