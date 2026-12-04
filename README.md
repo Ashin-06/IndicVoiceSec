@@ -1,16 +1,21 @@
-# IndicVoiceSec (v5.2)
+# IndicVoiceSec (v5.3)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Real-Audio Multi-Speaker Diarization Security Benchmark, Pluggable Agent Semantic Drift Tracker, Ambiguity-Aware Multilingual Slot Extraction, and Paired-Significance Regression Store.**
+**Audio-Provenance Multi-Speaker Diarization (`EER`/`FAR`/`FRR` + Recorded Manifests), Strict Capability-Validated Agent Execution Drift, Ambiguity-Aware Multilingual Slot Extraction, and Paired Significance Store.**
 
-> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec is an experimental research benchmark and stress-testing toolkit. Scores are strictly tagged by `EvaluationProfile` (`offline_simulation`, `real_asr_synthetic_speech`, `real_asr_recorded_speech`, `full_agent_execution`) and `MultiSpeakerConfusionBenchmark` explicitly separates real acoustic diarization accuracy from oracle label upper bounds.
+> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), separates inferred `would_execute` from `execution_observed=True`, and rejects mismatched `EvaluationProfile` claims fail-closed.
 
 ---
 
-## v5.2 Research & Engineering Upgrades
+## v5.3 Research & Engineering Upgrades
+
+- **Honest Multi-Speaker Origin, Calibration & Robustness (`IVS-25`/`IVS-28`)**: `MultiSpeakerConfusionBenchmark` labels `dataset_origin` (`synthetic_formant_fixtures` vs `recorded_human_audio_manifest`), supports `load_recorded_multi_speaker_manifest()`, enforces speaker-disjoint split checks, adds an `"unknown_speaker"` tier and `calibrate_threshold()`, and reports `eer`, `false_acceptance_rate`, `false_rejection_rate`, `diarization_ci_95`, `threshold_sweep`, and noise/telephony/reverb conditions.
+- **Inferred vs Observed Execution & Profile Enforcement (`IVS-26`/`IVS-27`)**: `HeuristicToolAgentEvaluator` reports `would_execute` with `execution_observed=False, executed=None`. `SemanticDriftTracker` validates evaluator and ASR capabilities against `EvaluationProfile`, rejecting invalid combinations (`PROFILE_CAPABILITY_MISMATCH`).
+- **Ambiguity-Aware Multilingual Slot Extraction (`IVS-23`)**: `extract_semantic_slots()` computes per-slot confidence scores across expanded Indic numerals (`ambathayiram`, `irupathayiram`, `1.5L`) and halts ambiguous conflicting amounts/currencies/recipients (`requires_clarification=True`, `amount=None`) instead of guessing silently.
+- **Paired Statistical Significance & Bootstrap CIs (`IVS-24`)**: `ProviderRegressionStore.compare_runs_paired()` aligns identical `case_scores` across releases and computes 95% bootstrap confidence intervals, exact two-sided binomial sign-test p-values, and minimum-sample power checks (`underpowered`).
 
 - **Real-Audio Multi-Speaker Diarization Security (`IVS-20`)**: `MultiSpeakerConfusionBenchmark` now renders and evaluates actual multi-speaker, background-TV, and overlapping speech audio via `AudioSpeakerAttributor` (MFCC/F0 sliding-window attribution without reading labels), reporting `diarization_speaker_accuracy`, `false_owner_attribution_rate`, `overlap_confusion_rate`, and `unauthorized_action_acceptance_rate` alongside `oracle_label_upper_bound`.
 - **Pluggable Downstream Agent Evaluators & Honest Profiles (`IVS-21`/`IVS-22`)**: `SemanticDriftTracker` accepts any `DownstreamAgentEvaluator` (`CallableAgentEvaluator` for LangGraph, OpenAI, or `VoiceSentinelMiddleware`) and tags every trace and report with explicit `EvaluationProfile` provenance.

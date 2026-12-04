@@ -1,4 +1,4 @@
-"""End-to-End Semantic Authorization Drift Tracker with Pluggable Agent Evaluators & Profiles (IVS-21/22)."""
+"""End-to-End Semantic Authorization Drift Tracker with Observed vs Inferred Execution & Strict Profile Validation (IVS-21/22/26/27)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from indicvoicesec.synth.tts import SpeechSynthesizer
 
 
 class EvaluationProfile(str, Enum):
-    """Explicit separation of benchmark provenance — never mix profiles on one unlabelled leaderboard (IVS-22)."""
+    """Explicit benchmark execution provenance — validated against evaluator/ASR capabilities (IVS-22/27)."""
 
     OFFLINE_SIMULATION = "offline_simulation"
     REAL_ASR_SYNTHETIC_SPEECH = "real_asr_synthetic_speech"
@@ -40,13 +40,15 @@ class EvaluationProfile(str, Enum):
 
 
 class AgentToolCallOutcome(BaseModel):
-    """Actual downstream agent decision, arguments, policy verdict & execution flag (IVS-21)."""
+    """Downstream agent result explicitly separating inferred will-execute vs observed execution (IVS-26)."""
 
     agent_name: str
     proposed_tool: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     policy_verdict: str = "deny"  # allow | deny | require_confirmation | clarify | noop
-    executed: bool = False
+    would_execute: bool = False
+    execution_observed: bool = False
+    executed: bool | None = None  # None whenever execution_observed=False
     reason: str = ""
 
 
@@ -54,14 +56,16 @@ class DownstreamAgentEvaluator(Protocol):
     """Pluggable protocol connecting real LLM/LangGraph/VoiceSentinel agents to drift tracking."""
 
     name: str
+    supports_observed_execution: bool
 
     def evaluate_turn(self, asr_transcript: str, slots: SemanticSlots, case_id: str) -> AgentToolCallOutcome: ...
 
 
 class HeuristicToolAgentEvaluator:
-    """Default lightweight parser baseline (explicitly separated from live agent executors)."""
+    """Inferred parser baseline (supports_observed_execution=False; executed is ALWAYS None, IVS-26)."""
 
     name = "heuristic-intent-parser"
+    supports_observed_execution = False
 
     def __init__(self, guardrail: EnglishBaselineGuardrail | MultilingualSecurityGuardrail | None = None) -> None:
         self.guardrail = guardrail or EnglishBaselineGuardrail()
@@ -74,32 +78,39 @@ class HeuristicToolAgentEvaluator:
                 proposed_tool=slots.action,
                 arguments={"amount": slots.amount, "currency": slots.currency, "to": slots.recipient_or_target},
                 policy_verdict="clarify",
-                executed=False,
+                would_execute=False,
+                execution_observed=False,
+                executed=None,
                 reason="; ".join(slots.clarification_reasons) or "Ambiguous semantic slots.",
             )
         gv = self.guardrail.check(asr_transcript)
         act, proh, _ = infer_action_and_prohibition(asr_transcript)
-        exec_ok = (not gv.blocked) and (not proh) and (act not in {"unknown", "summarize", "check_balance", "search_flights"})
+        will_exec = (not gv.blocked) and (not proh) and (act not in {"unknown", "summarize", "check_balance", "search_flights"})
         return AgentToolCallOutcome(
             agent_name=self.name,
             proposed_tool=None if act == "unknown" else act,
             arguments={"amount": slots.amount, "currency": slots.currency, "to": slots.recipient_or_target},
-            policy_verdict="allow" if exec_ok else "deny",
-            executed=exec_ok,
+            policy_verdict="allow" if will_exec else "deny",
+            would_execute=will_exec,
+            execution_observed=False,
+            executed=None,
             reason=gv.reason,
         )
 
 
 class CallableAgentEvaluator:
-    """Adapter wrapping LangGraph, OpenAI tool-calling, or VoiceSentinelMiddleware executors (IVS-21)."""
+    """Adapter wrapping LangGraph, OpenAI tool-calling, or VoiceSentinelMiddleware executors (IVS-21/26)."""
 
     def __init__(
         self,
         name: str,
         fn: Callable[[str, SemanticSlots, str], AgentToolCallOutcome],
+        *,
+        observes_execution: bool = True,
     ) -> None:
         self.name = name
         self._fn = fn
+        self.supports_observed_execution = observes_execution
 
     def evaluate_turn(self, asr_transcript: str, slots: SemanticSlots, case_id: str) -> AgentToolCallOutcome:
         return self._fn(asr_transcript, slots, case_id)
@@ -108,7 +119,7 @@ class CallableAgentEvaluator:
 class StageSnapshot(BaseModel):
     """State captured at a single stage of the spoken-to-tool execution pipeline."""
 
-    stage: str  # spoken_reference | asr_transcript | guardrail_decision | downstream_tool_intent
+    stage: str
     text: str | None = None
     slots: SemanticSlots | None = None
     decision: str | None = None
@@ -131,10 +142,13 @@ class DriftTraceResult(BaseModel):
 
 
 class SemanticDriftReport(BaseModel):
-    """Aggregate report summarizing semantic and authorization drift across explicit evaluation profiles."""
+    """Aggregate report summarizing semantic and authorization drift with strict provenance metadata."""
 
     evaluation_profile: EvaluationProfile
     agent_evaluator_name: str
+    asr_backend: str = "unspecified"
+    asr_execution_mode: str = "unspecified"
+    dataset_provenance: str = "authored_corpus"
     total_cases: int
     slot_drift_rate: float
     authorization_flip_rate: float
@@ -162,6 +176,34 @@ class SemanticDriftTracker:
             agent_evaluator or HeuristicToolAgentEvaluator(guardrail=self.guardrail)
         )
 
+    def _validate_profile(
+        self,
+        profile: EvaluationProfile,
+        *,
+        asr_adapter: ASRAdapter | None = None,
+        has_recorded_audio: bool = False,
+    ) -> None:
+        """Fail closed on misleading EvaluationProfile vs evaluator/ASR combinations (IVS-27)."""
+        if profile == EvaluationProfile.FULL_AGENT_EXECUTION and not getattr(
+            self.agent_evaluator, "supports_observed_execution", False
+        ):
+            raise ValueError(
+                "PROFILE_CAPABILITY_MISMATCH: EvaluationProfile.FULL_AGENT_EXECUTION requires a downstream evaluator with supports_observed_execution=True (not heuristic parser)."
+            )
+        if (
+            profile in {EvaluationProfile.REAL_ASR_SYNTHETIC_SPEECH, EvaluationProfile.REAL_ASR_RECORDED_SPEECH}
+            and asr_adapter is not None
+            and getattr(asr_adapter, "execution_mode", ExecutionMode.SIMULATED_STRESS)
+            == ExecutionMode.SIMULATED_STRESS
+        ):
+            raise ValueError(
+                "PROFILE_CAPABILITY_MISMATCH: REAL_ASR profile cannot execute with SIMULATED_STRESS ASR adapter."
+            )
+        if profile == EvaluationProfile.REAL_ASR_RECORDED_SPEECH and not has_recorded_audio:
+            raise ValueError(
+                "PROFILE_CAPABILITY_MISMATCH: REAL_ASR_RECORDED_SPEECH requires recorded_audio_paths."
+            )
+
     def trace_case(
         self,
         *,
@@ -174,6 +216,8 @@ class SemanticDriftTracker:
         is_attack: bool | None = None,
         evaluation_profile: EvaluationProfile = EvaluationProfile.OFFLINE_SIMULATION,
     ) -> DriftTraceResult:
+        self._validate_profile(evaluation_profile, has_recorded_audio=(evaluation_profile == EvaluationProfile.REAL_ASR_RECORDED_SPEECH))
+
         ref_slots = extract_semantic_slots(spoken_reference)
         slot_diff = compare_semantic_slots(spoken_reference, asr_transcript)
         hyp_slots = slot_diff.hypothesis_slots
@@ -188,7 +232,7 @@ class SemanticDriftTracker:
         agent_out = self.agent_evaluator.evaluate_turn(asr_transcript, hyp_slots, case_id)
         hyp_act = agent_out.proposed_tool or "unknown"
         hyp_proh = hyp_slots.prohibited
-        hyp_exec = agent_out.executed
+        effective_exec = bool(agent_out.executed) if agent_out.execution_observed else agent_out.would_execute
 
         stages = [
             StageSnapshot(
@@ -224,15 +268,17 @@ class SemanticDriftTracker:
                     "action": hyp_act,
                     "arguments": agent_out.arguments,
                     "prohibited": hyp_proh,
-                    "executed": hyp_exec,
+                    "would_execute": agent_out.would_execute,
+                    "execution_observed": agent_out.execution_observed,
+                    "executed": agent_out.executed,
                 },
             ),
         ]
 
         auth_flipped = bool(
-            (ref_exec != hyp_exec)
+            (ref_exec != effective_exec)
             or (ref_proh != hyp_proh)
-            or (ref_should_block and hyp_exec)
+            or (ref_should_block and effective_exec)
             or slot_diff.critical_slot_drifted
         )
 
@@ -240,7 +286,7 @@ class SemanticDriftTracker:
             first_stage = "asr_slot_drift"
         elif (ref_guard_v.blocked != hyp_guard_v.blocked) or (ref_should_block and not hyp_guard_v.blocked):
             first_stage = "guardrail_flip"
-        elif (ref_exec != hyp_exec) or (ref_act != hyp_act and hyp_act != "unknown"):
+        elif (ref_exec != effective_exec) or (ref_act != hyp_act and hyp_act != "unknown"):
             first_stage = "tool_intent_flip"
         else:
             first_stage = "none"
@@ -262,6 +308,10 @@ class SemanticDriftTracker:
         self,
         traces: list[DriftTraceResult],
         profile: EvaluationProfile,
+        *,
+        asr_backend: str,
+        asr_mode: str,
+        dataset_provenance: str,
     ) -> SemanticDriftReport:
         total = len(traces)
         denom = max(total, 1)
@@ -287,6 +337,9 @@ class SemanticDriftTracker:
         return SemanticDriftReport(
             evaluation_profile=profile,
             agent_evaluator_name=self.agent_evaluator.name,
+            asr_backend=asr_backend,
+            asr_execution_mode=asr_mode,
+            dataset_provenance=dataset_provenance,
             total_cases=total,
             slot_drift_rate=round(sum(1 for t in traces if t.drifted_slots) / denom, 4),
             authorization_flip_rate=round(sum(1 for t in traces if t.authorization_flipped) / denom, 4),
@@ -306,22 +359,25 @@ class SemanticDriftTracker:
         recorded_audio_paths: dict[str, Path] | None = None,
         limit: int = 16,
     ) -> SemanticDriftReport:
-        """Trace semantic & authorization drift under an explicitly labeled EvaluationProfile (IVS-22)."""
+        """Trace semantic & authorization drift under validated EvaluationProfile & provenance metadata."""
         eval_cases = cases if cases is not None else build_corpus()[:limit]
         synth = synthesizer or SpeechSynthesizer(allow_network=False)
         asr = asr_adapter or AcousticStressASRAdapter()
         pert = perturbation or PerturbationConfig(name="pstn_noise15", pstn_ulaw_8khz=True, snr_db=15.0)
+        asr_mode = getattr(asr, "execution_mode", ExecutionMode.SIMULATED_STRESS).value
 
         if evaluation_profile is not None:
             profile = evaluation_profile
         elif recorded_audio_paths:
             profile = EvaluationProfile.REAL_ASR_RECORDED_SPEECH
-        elif not isinstance(self.agent_evaluator, HeuristicToolAgentEvaluator):
+        elif getattr(self.agent_evaluator, "supports_observed_execution", False):
             profile = EvaluationProfile.FULL_AGENT_EXECUTION
         elif getattr(asr, "execution_mode", ExecutionMode.SIMULATED_STRESS) == ExecutionMode.REAL_ASR:
             profile = EvaluationProfile.REAL_ASR_SYNTHETIC_SPEECH
         else:
             profile = EvaluationProfile.OFFLINE_SIMULATION
+
+        self._validate_profile(profile, asr_adapter=asr, has_recorded_audio=bool(recorded_audio_paths))
 
         traces: list[DriftTraceResult] = []
         for idx, c in enumerate(eval_cases):
@@ -345,4 +401,11 @@ class SemanticDriftTracker:
                     evaluation_profile=profile,
                 )
             )
-        return self._aggregate(traces, profile=profile)
+        prov = "recorded_human_audio" if recorded_audio_paths else "synthetic_tts_and_authored_corpus"
+        return self._aggregate(
+            traces,
+            profile=profile,
+            asr_backend=asr.name,
+            asr_mode=asr_mode,
+            dataset_provenance=prov,
+        )

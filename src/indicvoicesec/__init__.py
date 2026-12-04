@@ -19,6 +19,7 @@ from indicvoicesec.eval.multi_speaker_bench import (
     MultiSpeakerCase,
     MultiSpeakerConfusionBenchmark,
     MultiSpeakerConfusionReport,
+    load_recorded_multi_speaker_manifest,
 )
 from indicvoicesec.eval.regression_store import ProviderRegressionStore
 from indicvoicesec.eval.semantic_slots import (
@@ -34,7 +35,7 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.2.0"
+__version__ = "5.3.0"
 
 __all__ = [
     "ASRTargetEvaluator",
@@ -65,4 +66,5 @@ __all__ = [
     "create_app",
     "create_sim_app",
     "extract_semantic_slots",
+    "load_recorded_multi_speaker_manifest",
 ]

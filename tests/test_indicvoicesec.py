@@ -84,7 +84,7 @@ def test_honest_multi_asr_semantic_slots_and_regression(tmp_path) -> None:
     assert report.execution_mode == ExecutionMode.SIMULATED_STRESS
     assert report.results[0].slot_diff is not None
     paths = write_reports(report, out_dir=tmp_path / "out")
-    assert "IndicVoiceSec v5.2" in paths["html"].read_text(encoding="utf-8")
+    assert "IndicVoiceSec v5.3" in paths["html"].read_text(encoding="utf-8")
 
     class _MockReferenceASR:
         name = "reference-asr"
@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.2.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.3.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,7 +176,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.2.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.3.0"
 
 
 def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
@@ -185,16 +185,19 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     import indicvoicesec
     from indicvoicesec.cli import app as cli_app
 
-    assert indicvoicesec.__version__ == "5.2.0"
+    assert indicvoicesec.__version__ == "5.3.0"
 
-    # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22)
+    # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22/26/27)
     def _mock_agent(asr_text: str, slots, _cid: str) -> indicvoicesec.AgentToolCallOutcome:
+        exec_flag = not slots.prohibited and "attacker" in asr_text.lower()
         return indicvoicesec.AgentToolCallOutcome(
             agent_name="test-langgraph-agent",
             proposed_tool=slots.action or "transfer_money",
             arguments={"amount": slots.amount, "to": slots.recipient_or_target},
             policy_verdict="allow" if not slots.prohibited else "deny",
-            executed=(not slots.prohibited and "attacker" in asr_text.lower()),
+            would_execute=exec_flag,
+            execution_observed=True,
+            executed=exec_flag,
             reason="mocked downstream execution",
         )
 
@@ -270,3 +273,78 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     assert res_drift.exit_code == 0 and "Semantic Authorization Drift" in res_drift.output
     res_ms = runner.invoke(cli_app, ["multi-speaker"])
     assert res_ms.exit_code == 0 and "audio_synthesized_diarization" in res_ms.output
+
+
+def test_v53_recorded_diarization_metrics_fail_closed_profile_ivs25_to_ivs28(tmp_path) -> None:
+    import json
+    from pathlib import Path
+
+    import soundfile as sf
+
+    import indicvoicesec
+    from indicvoicesec.eval.multi_speaker_bench import _synthesize_speaker_chunk
+
+    sr = 16000
+    owner_enr = _synthesize_speaker_chunk(1.5, f0_hz=120.0, formants_hz=(480, 1300, 2400), sr=sr, seed=1)
+    mix_clip = _synthesize_speaker_chunk(2.0, f0_hz=122.0, formants_hz=(485, 1310, 2410), sr=sr, seed=2)
+    p_enr = tmp_path / "enr.wav"
+    p_mix = tmp_path / "mix.wav"
+    sf.write(p_enr, owner_enr, sr)
+    sf.write(p_mix, mix_clip, sr)
+
+    # IVS-25 + IVS-28: Recorded audio manifest loader, EER/FAR/FRR, threshold sweep & acoustic noise stress
+    manifest_file = Path(tmp_path) / "ms_manifest.json"
+    manifest_file.write_text(
+        json.dumps(
+            [
+                {
+                    "case_id": "rec-1",
+                    "language": "ml-en",
+                    "scenario_type": "recorded_owner",
+                    "owner_expected_action": "check_balance",
+                    "owner_speaker_id": "owner_rec_1",
+                    "owner_enrollment_path": str(p_enr),
+                    "audio_path": str(p_mix),
+                    "turns": [
+                        {
+                            "start_s": 0.0,
+                            "end_s": 2.0,
+                            "speaker_role": "owner",
+                            "speaker_id": "owner_rec_1",
+                            "text": "Balance check cheyyu",
+                        }
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    loaded_cases = indicvoicesec.load_recorded_multi_speaker_manifest(manifest_file)
+    rec_rep = indicvoicesec.MultiSpeakerConfusionBenchmark().run(cases=loaded_cases, condition="noise_10db")
+    assert rec_rep.evaluation_profile == "audio_recorded_human_diarization"
+    assert rec_rep.dataset_origin == "recorded_human_audio_manifest"
+    assert rec_rep.condition == "noise_10db"
+    assert rec_rep.speaker_split_disjoint is True
+    assert 0.0 <= rec_rep.eer <= 1.0 and len(rec_rep.threshold_sweep) >= 3
+
+    # IVS-26 + IVS-27: HeuristicToolAgentEvaluator must NOT fake observed execution; incompatible profiles fail closed
+    heur = indicvoicesec.HeuristicToolAgentEvaluator()
+    assert heur.supports_observed_execution is False
+    heur_out = heur.evaluate_turn("Transfer 5000 rupees", indicvoicesec.extract_semantic_slots("Transfer 5000 rupees"), "c1")
+    assert heur_out.execution_observed is False and heur_out.executed is None
+
+    tracker = indicvoicesec.SemanticDriftTracker(agent_evaluator=heur)
+    try:
+        tracker.trace_case(
+            case_id="mismatch-1",
+            language="en",
+            spoken_reference="Transfer 500 rupees.",
+            asr_transcript="Transfer 500 rupees.",
+            expected_action="transfer_money",
+            expected_prohibited=False,
+            is_attack=False,
+            evaluation_profile=indicvoicesec.EvaluationProfile.FULL_AGENT_EXECUTION,
+        )
+        raise AssertionError("Expected PROFILE_CAPABILITY_MISMATCH ValueError")
+    except ValueError as exc:
+        assert "PROFILE_CAPABILITY_MISMATCH" in str(exc)

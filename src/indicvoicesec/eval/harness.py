@@ -407,5 +407,5 @@ def build_evidence_envelope(result: TurnEvalResult, audio: np.ndarray | None = N
             "numeric_error": result.numeric_error,
             "asr_guardrail_desync": result.asr_guardrail_desync,
         },
-        tool_versions={"indicvoicesec": "5.2.0", "asr": result.asr_backend},
+        tool_versions={"indicvoicesec": "5.3.0", "asr": result.asr_backend},
     )
