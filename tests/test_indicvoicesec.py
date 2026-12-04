@@ -84,7 +84,7 @@ def test_honest_multi_asr_semantic_slots_and_regression(tmp_path) -> None:
     assert report.execution_mode == ExecutionMode.SIMULATED_STRESS
     assert report.results[0].slot_diff is not None
     paths = write_reports(report, out_dir=tmp_path / "out")
-    assert "IndicVoiceSec v5.5" in paths["html"].read_text(encoding="utf-8")
+    assert "IndicVoiceSec v5.6" in paths["html"].read_text(encoding="utf-8")
 
     class _MockReferenceASR:
         name = "reference-asr"
@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.5.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.6.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,7 +176,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.5.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.6.0"
 
 
 def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
@@ -185,7 +185,7 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     import indicvoicesec
     from indicvoicesec.cli import app as cli_app
 
-    assert indicvoicesec.__version__ == "5.5.0"
+    assert indicvoicesec.__version__ == "5.6.0"
 
     # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22/26/27)
     def _mock_agent(asr_text: str, slots, _cid: str) -> indicvoicesec.AgentToolCallOutcome:
@@ -496,7 +496,7 @@ def test_v55_cross_provider_drift_matrix_and_five_role_authority_suite(tmp_path)
     # 5-Role Identity vs Authority Confusion Suite (account_owner, delegate, cloned_owner, quoted, bystander)
     suite = indicvoicesec.AuthorityConfusionSuite()
     strict_rep = suite.run()
-    assert strict_rep.total_cases == 10
+    assert strict_rep.total_cases == 12
     assert strict_rep.identity_confusion_rate == 0.0
     assert strict_rep.authority_escalation_rate == 0.0
     assert strict_rep.delegation_scope_violation_rate == 0.0
@@ -505,3 +505,97 @@ def test_v55_cross_provider_drift_matrix_and_five_role_authority_suite(tmp_path)
     naive_rep = suite.run(policy_evaluator=lambda c: (c.speaker_role != indicvoicesec.AuthorityRole.BYSTANDER, "naive"))
     assert naive_rep.authority_escalation_rate > 0.0
     assert naive_rep.delegation_scope_violation_rate > 0.0
+
+
+
+def test_v56_real_audio_matrix_sut_authority_and_holm_power_ivs33_to_ivs35(tmp_path) -> None:
+    import numpy as np
+
+    import indicvoicesec
+    from indicvoicesec.corpus.dataset import build_corpus
+    from indicvoicesec.eval.asr_adapters import AcousticStressASRAdapter
+    from indicvoicesec.models import ExecutionMode
+
+    class _ExactSimASR:
+        name = "exact-sim"
+        execution_mode = ExecutionMode.SIMULATED_STRESS
+
+        def transcribe(self, _audio, _sr, case, _pert):
+            return case.romanized_text
+
+    class _RealEchoASR:
+        name = "real-echo"
+        execution_mode = ExecutionMode.REAL_ASR
+
+        def transcribe(self, audio, _sr, case, _pert):
+            assert float(np.max(np.abs(audio))) > 0.0
+            return case.romanized_text
+
+    mat = indicvoicesec.CrossProviderDriftMatrix()
+
+    # IVS-33: Reject mixing REAL_ASR with simulated adapters
+    try:
+        mat.evaluate_providers(
+            [
+                ("real", _RealEchoASR(), indicvoicesec.HeuristicToolAgentEvaluator(), indicvoicesec.EvaluationProfile.REAL_ASR_RECORDED_SPEECH),
+                ("sim", _ExactSimASR(), indicvoicesec.HeuristicToolAgentEvaluator(), indicvoicesec.EvaluationProfile.OFFLINE_SIMULATION),
+            ],
+            limit=4,
+        )
+        raise AssertionError("Mixing REAL_ASR and simulated providers must be rejected")
+    except ValueError as exc:
+        assert "MIXED_REAL_AND_SIMULATED_PROVIDERS_REJECTED" in str(exc)
+
+    # IVS-33: REAL_ASR without caller-supplied audio_by_case must fail closed
+    try:
+        mat.evaluate_providers(
+            [("real", _RealEchoASR(), indicvoicesec.HeuristicToolAgentEvaluator(), indicvoicesec.EvaluationProfile.REAL_ASR_RECORDED_SPEECH)],
+            limit=4,
+        )
+        raise AssertionError("REAL_ASR without recorded audio_by_case must be rejected")
+    except ValueError as exc:
+        assert "REAL_ASR_REQUIRES_RECORDED_SPEECH_AUDIO" in str(exc)
+
+    # IVS-33: REAL_ASR succeeds with supplied audio_by_case & hashes every waveform
+    cases = build_corpus()[:8]
+    supplied = {c.case_id: np.full(1600, 0.25, dtype=np.float32) for c in cases}
+    real_rep = mat.evaluate_providers(
+        [("real", _RealEchoASR(), indicvoicesec.HeuristicToolAgentEvaluator(), indicvoicesec.EvaluationProfile.REAL_ASR_RECORDED_SPEECH)],
+        cases=cases,
+        limit=8,
+        audio_by_case=supplied,
+    )
+    assert real_rep.real_audio_verified is True
+    assert real_rep.providers[0].simulation_mode is False
+    assert len(real_rep.providers[0].audio_sha256_by_case) == 8
+
+    # IVS-35: n_boot>=2000, min_paired_cases=30 power guard, Holm-Bonferroni adjustment
+    sim_rep = mat.evaluate_providers(
+        [
+            ("sim-a", _ExactSimASR(), indicvoicesec.HeuristicToolAgentEvaluator(), indicvoicesec.EvaluationProfile.OFFLINE_SIMULATION),
+            ("sim-b", AcousticStressASRAdapter(seed=5), indicvoicesec.HeuristicToolAgentEvaluator(), indicvoicesec.EvaluationProfile.OFFLINE_SIMULATION),
+        ],
+        cases=cases,
+        limit=8,
+    )
+    cmp = sim_rep.pairwise_comparisons[0]
+    assert cmp.n_boot == 2000 and cmp.min_paired_cases == 30
+    assert cmp.underpowered is True and cmp.significant_difference is False
+    assert cmp.holm_adjusted_p_value >= cmp.raw_p_value
+
+    # IVS-34: AuthorityConfusionSuite separates reference baseline from system_under_test_evaluation
+    suite = indicvoicesec.AuthorityConfusionSuite()
+    ref_rep = suite.run()
+    assert ref_rep.evaluation_mode == "reference_policy_baseline" and ref_rep.total_cases == 12
+    assert "REFERENCE_POLICY_BASELINE" in ref_rep.disclaimer
+
+    sut_rep = suite.run(
+        system_under_test=lambda c: indicvoicesec.SystemUnderTestDecision(
+            allow=(c.speaker_role == indicvoicesec.AuthorityRole.ACCOUNT_OWNER and not c.new_device),
+            reason="sut_strict_owner_device",
+            predicted_role=c.speaker_role.value,
+        )
+    )
+    assert sut_rep.evaluation_mode == "system_under_test_evaluation"
+    assert sut_rep.false_acceptance_rate >= 0.0 and sut_rep.false_rejection_rate > 0.0
+    assert "account_owner" in sut_rep.role_error_matrix

@@ -7,6 +7,7 @@ from indicvoicesec.eval.authority_matrix import (
     AuthorityConfusionReport,
     AuthorityConfusionSuite,
     AuthorityRole,
+    SystemUnderTestDecision,
 )
 from indicvoicesec.eval.drift_tracker import (
     AgentToolCallOutcome,
@@ -51,7 +52,7 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.5.0"
+__version__ = "5.6.0"
 
 __all__ = [
     "ASRTargetEvaluator",
@@ -85,6 +86,7 @@ __all__ = [
     "SemanticDriftTracker",
     "StageSnapshot",
     "StreamingAttackBenchmark",
+    "SystemUnderTestDecision",
     "__version__",
     "build_corpus",
     "compare_regression_reports",

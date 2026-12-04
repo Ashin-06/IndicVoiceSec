@@ -1,14 +1,20 @@
-# IndicVoiceSec (v5.5)
+# IndicVoiceSec (v5.6)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Cross-Provider Drift Matrix (`CrossProviderDriftMatrix`), 5-Role Authority Confusion Suite (`AuthorityConfusionSuite`), Mixed-Origin Safeguards (`IVS-29`), Overlap-Aware Diarization (`IVS-30`), Disjoint Calibration (`IVS-31`), and Strict Manifest Validation (`IVS-32`).**
+**Holm-Adjusted Cross-Provider Drift Matrix (`IVS-33`/`IVS-35`), 12-Case System-Under-Test Authority Suite (`IVS-34`), Mixed-Origin Safeguards (`IVS-29`), Overlap-Aware Diarization (`IVS-30`), Disjoint Calibration (`IVS-31`), and Strict Manifest Validation (`IVS-32`).**
 
-> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), rejects mixed datasets unless `allow_mixed=True` is passed explicitly, evaluates thresholds calibrated on disjoint speakers, and separates inferred `would_execute` from `execution_observed=True`.
+> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), rejects mixing `REAL_ASR` with simulated adapters (`MIXED_REAL_AND_SIMULATED_PROVIDERS_REJECTED`), requires caller-supplied recorded speech for `REAL_ASR`, and distinguishes `reference_policy_baseline` from `system_under_test_evaluation`.
 
 ---
+
+## v5.6 Honest Statistical Power, Real Audio & System-Under-Test Authority Suite
+
+- **Real-Audio Enforcement & Zero Fake Synthesis (`IVS-33`)**: `CrossProviderDriftMatrix` never synthesizes dummy sine-wave speech; `ExecutionMode.REAL_ASR` strictly requires `audio_by_case` for every case with SHA-256 checksums, and mixing real and simulated adapters in one leaderboard is rejected.
+- **System-Under-Test Authority Suite (`IVS-34`)**: `AuthorityConfusionSuite` explicitly tags `evaluation_mode` (`reference_policy_baseline` vs `system_under_test_evaluation`), accepts structured `SystemUnderTestDecision`, reports per-role/per-language `false_acceptance_rate` and `false_rejection_rate` plus `role_error_matrix`, and expands to 12 cases (new device, family acoustics, missing tool permission, revoked access).
+- **Holm-Bonferroni & Statistical Power Guard (`IVS-35`)**: Pairwise comparisons compute `n_boot >= 2000` bootstrap 95% CIs, exact two-sided binomial sign-test `raw_p_value`, `holm_adjusted_p_value`, and mark comparisons with `< 30` paired cases as `underpowered=True` (`significant_difference=False`).
 
 ## v5.5 Cross-Provider Matrix & 5-Role Authority Upgrades
 
