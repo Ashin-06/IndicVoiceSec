@@ -1,19 +1,21 @@
-# IndicVoiceSec (v5.3)
+# IndicVoiceSec (v5.4)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Audio-Provenance Multi-Speaker Diarization (`EER`/`FAR`/`FRR` + Recorded Manifests), Strict Capability-Validated Agent Execution Drift, Ambiguity-Aware Multilingual Slot Extraction, and Paired Significance Store.**
+**Mixed-Origin Safeguards (`IVS-29`), Overlap-Aware 4-Category Diarization (`IVS-30`), Disjoint Calibration->Test Evaluation (`IVS-31`), Strict Manifest Validator (`IVS-32`), and Capability-Validated Drift Tracking.**
 
-> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), separates inferred `would_execute` from `execution_observed=True`, and rejects mismatched `EvaluationProfile` claims fail-closed.
+> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), rejects mixed datasets unless `allow_mixed=True` is passed explicitly, evaluates thresholds calibrated on disjoint speakers, and separates inferred `would_execute` from `execution_observed=True`.
 
 ---
 
-## v5.3 Research & Engineering Upgrades
+## v5.4 Research & Engineering Upgrades
 
-- **Honest Multi-Speaker Origin, Calibration & Robustness (`IVS-25`/`IVS-28`)**: `MultiSpeakerConfusionBenchmark` labels `dataset_origin` (`synthetic_formant_fixtures` vs `recorded_human_audio_manifest`), supports `load_recorded_multi_speaker_manifest()`, enforces speaker-disjoint split checks, adds an `"unknown_speaker"` tier and `calibrate_threshold()`, and reports `eer`, `false_acceptance_rate`, `false_rejection_rate`, `diarization_ci_95`, `threshold_sweep`, and noise/telephony/reverb conditions.
-- **Inferred vs Observed Execution & Profile Enforcement (`IVS-26`/`IVS-27`)**: `HeuristicToolAgentEvaluator` reports `would_execute` with `execution_observed=False, executed=None`. `SemanticDriftTracker` validates evaluator and ASR capabilities against `EvaluationProfile`, rejecting invalid combinations (`PROFILE_CAPABILITY_MISMATCH`).
+- **Mixed-Dataset Origin Rejection & Separate Origin Reporting (`IVS-29`)**: `MultiSpeakerConfusionBenchmark.run()` rejects mixed recorded/synthetic inputs by default (`MIXED_DATASET_ORIGIN_REJECTED`); passing `allow_mixed=True` labels `dataset_origin="mixed_dataset"` and reports separate `recorded_origin_summary` and `synthetic_origin_summary` alongside exact case counts.
+- **4-Way Overlap-Aware Frame Categorization (`IVS-30`)**: `_gt_role_at()` separates `owner_only`, `non_owner_only`, `owner_plus_non_owner_overlap`, and `unannotated_or_unknown` so overlapping owner speech does not corrupt single-speaker FAR/FRR/EER, while exposing `overlap_detected_rate` and `overlap_unsafe_owner_attribution_rate`.
+- **Disjoint Calibration-to-Test Evaluation (`IVS-31`)**: `MultiSpeakerConfusionBenchmark.run_calibrated(calibration_cases, test_cases)` selects the speaker similarity threshold on disjoint calibration audio first, freezes it, and evaluates held-out test cases (`threshold_source="calibrated_on_disjoint_split"`).
+- **Pre-Benchmark Recorded Manifest Validation (`IVS-32`)**: `validate_recorded_multi_speaker_manifest()` (and CLI `indicvoicesec validate-manifest`) verifies file existence, approved-directory path containment, stereo-to-mono downmix, silence/duration thresholds, turn timestamps, and cross-split speaker isolation.
 - **Ambiguity-Aware Multilingual Slot Extraction (`IVS-23`)**: `extract_semantic_slots()` computes per-slot confidence scores across expanded Indic numerals (`ambathayiram`, `irupathayiram`, `1.5L`) and halts ambiguous conflicting amounts/currencies/recipients (`requires_clarification=True`, `amount=None`) instead of guessing silently.
 - **Paired Statistical Significance & Bootstrap CIs (`IVS-24`)**: `ProviderRegressionStore.compare_runs_paired()` aligns identical `case_scores` across releases and computes 95% bootstrap confidence intervals, exact two-sided binomial sign-test p-values, and minimum-sample power checks (`underpowered`).
 

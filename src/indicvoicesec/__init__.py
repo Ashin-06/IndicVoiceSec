@@ -16,10 +16,13 @@ from indicvoicesec.eval.harness import BenchmarkHarness, compare_regression_repo
 from indicvoicesec.eval.multi_speaker_bench import (
     AudioSpeakerAttributor,
     GroundTruthTurn,
+    ManifestValidationIssue,
     MultiSpeakerCase,
     MultiSpeakerConfusionBenchmark,
     MultiSpeakerConfusionReport,
+    RecordedManifestValidationReport,
     load_recorded_multi_speaker_manifest,
+    validate_recorded_multi_speaker_manifest,
 )
 from indicvoicesec.eval.regression_store import ProviderRegressionStore
 from indicvoicesec.eval.semantic_slots import (
@@ -35,7 +38,7 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.3.0"
+__version__ = "5.4.0"
 
 __all__ = [
     "ASRTargetEvaluator",
@@ -51,10 +54,12 @@ __all__ = [
     "GroundTruthTurn",
     "HeuristicToolAgentEvaluator",
     "LocalGuardrailEvaluator",
+    "ManifestValidationIssue",
     "MultiSpeakerCase",
     "MultiSpeakerConfusionBenchmark",
     "MultiSpeakerConfusionReport",
     "ProviderRegressionStore",
+    "RecordedManifestValidationReport",
     "SemanticDriftReport",
     "SemanticDriftTracker",
     "StageSnapshot",
@@ -67,4 +72,5 @@ __all__ = [
     "create_sim_app",
     "extract_semantic_slots",
     "load_recorded_multi_speaker_manifest",
+    "validate_recorded_multi_speaker_manifest",
 ]

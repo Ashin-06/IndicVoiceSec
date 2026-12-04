@@ -30,7 +30,7 @@ _HTML_TEMPLATE = Template(
 </style>
 </head>
 <body>
-  <h1>IndicVoiceSec v5.3 — Multilingual &amp; Code-Switched Speech Security Leaderboard</h1>
+  <h1>IndicVoiceSec v5.4 — Multilingual &amp; Code-Switched Speech Security Leaderboard</h1>
   <p>Run ID: <code>{{ report.run_id }}</code> · Execution Mode: <strong><code>{{ report.execution_mode.value }}</code></strong> · Audio Synthesis: <strong><code>{{ report.audio_synthesis_mode }}</code></strong> · ASR: <code>{{ report.asr_backend }}</code> · Perturbation: <code>{{ report.perturbation }}</code> · Total Cases: <strong>{{ report.total_cases }}</strong></p>
   {% if report.execution_mode.value == "simulated_stress" %}
   <div style="background:#2a1f0b;border:1px solid #f59e0b;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:.86rem;color:#fde68a;">

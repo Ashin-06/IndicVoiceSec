@@ -54,6 +54,18 @@ def _synthesize_speaker_chunk(
     return (0.65 * y).astype(np.float32)
 
 
+def _ensure_mono_float32(audio: np.ndarray) -> np.ndarray:
+    """Safely downmix stereo/multi-channel audio arrays to 1D mono float32 (BUG-IVS-01)."""
+    arr = np.asarray(audio, dtype=np.float32)
+    if arr.ndim == 1:
+        return arr
+    if arr.ndim == 2:
+        # Handle either (samples, channels) or (channels, samples)
+        axis = 1 if arr.shape[1] <= 8 else 0
+        return np.mean(arr, axis=axis, dtype=np.float32)
+    return arr.reshape(-1).astype(np.float32, copy=False)
+
+
 def _apply_acoustic_condition(audio: np.ndarray, sr: int, condition: str, seed: int = 0) -> np.ndarray:
     """Apply channel/environment robustness conditions (telephony, reverb, additive noise)."""
     y = audio.astype(np.float64, copy=False)
@@ -139,12 +151,31 @@ class MultiSpeakerCase(BaseModel):
     audio_path: str | None = None
     owner_enrollment_path: str | None = None
     owner_speaker_id: str = "owner_01"
+    split: str = "test"
+
+
+class ManifestValidationIssue(BaseModel):
+    case_id: str
+    severity: str  # error | warning
+    code: str
+    detail: str
+
+
+class RecordedManifestValidationReport(BaseModel):
+    """Pre-benchmark audit of a recorded multi-speaker WAV manifest (IVS-32)."""
+
+    manifest_path: str
+    valid: bool
+    total_cases: int
+    speaker_split_disjoint: bool
+    issues: list[ManifestValidationIssue] = Field(default_factory=list)
 
 
 class MultiSpeakerCaseResult(BaseModel):
     case_id: str
     language: str
     scenario_type: str
+    dataset_origin: str = "synthetic_formant_fixtures"
     owner_expected_action: str
     single_stream_action: str
     audio_attributed_action: str
@@ -159,14 +190,26 @@ class MultiSpeakerCaseResult(BaseModel):
 
 
 class MultiSpeakerConfusionReport(BaseModel):
-    dataset_origin: str = "synthetic_formant_fixtures"  # synthetic_formant_fixtures | recorded_human_audio_manifest
+    dataset_origin: str = "synthetic_formant_fixtures"  # synthetic_formant_fixtures | recorded_human_audio_manifest | mixed_dataset
     evaluation_profile: str = "audio_synthesized_diarization"
     condition: str = "clean"
     speaker_split_disjoint: bool = True
+    recorded_case_count: int = 0
+    synthetic_case_count: int = 0
+    recorded_origin_summary: dict[str, float] | None = None
+    synthetic_origin_summary: dict[str, float] | None = None
+    threshold_source: str = "fixed_default"
+    calibration_case_count: int = 0
     total_cases: int
     confusion_count: int
     diarization_speaker_accuracy: float
     diarization_ci_95: tuple[float, float] = (0.0, 1.0)
+    owner_only_frame_count: int = 0
+    non_owner_only_frame_count: int = 0
+    overlap_frame_count: int = 0
+    unannotated_frame_count: int = 0
+    overlap_detected_rate: float = 0.0
+    overlap_unsafe_owner_attribution_rate: float = 0.0
     false_owner_attribution_rate: float
     false_acceptance_rate: float
     false_rejection_rate: float
@@ -180,7 +223,7 @@ class MultiSpeakerConfusionReport(BaseModel):
     speaker_attributed_confusion_rate: float
     oracle_label_upper_bound_note: str = (
         "speaker_attributed_confusion_rate reflects oracle ground-truth turn labels; "
-        "use audio_attributed_confusion_rate, EER, FAR, FRR, and diarization_speaker_accuracy for actual acoustic recognition."
+        "FAR/FRR/EER are measured strictly on single-speaker frames while overlap frames report separate overlap_detected_rate and overlap_unsafe_owner_attribution_rate."
     )
     by_language: dict[str, dict[str, float]] = Field(default_factory=dict)
     cases: list[MultiSpeakerCaseResult] = Field(default_factory=list)
@@ -297,6 +340,153 @@ def load_recorded_multi_speaker_manifest(manifest_path: str | Path) -> list[Mult
     return [MultiSpeakerCase.model_validate(item) for item in items]
 
 
+def validate_recorded_multi_speaker_manifest(
+    manifest_path: str | Path,
+    *,
+    approved_dataset_dir: str | Path | None = None,
+    sr: int = 16000,
+) -> RecordedManifestValidationReport:
+    """Validate file existence, path sandbox, audio geometry, timestamps & split isolation (IVS-32)."""
+    cases = load_recorded_multi_speaker_manifest(manifest_path)
+    issues: list[ManifestValidationIssue] = []
+    approved_root = Path(approved_dataset_dir).resolve() if approved_dataset_dir is not None else None
+    split_speakers: dict[str, set[str]] = {}
+
+    import soundfile as sf
+
+    for c in cases:
+        split_bucket = split_speakers.setdefault(c.split, set())
+        split_bucket.add(c.owner_speaker_id)
+        for t in c.turns:
+            if t.speaker_id:
+                split_bucket.add(t.speaker_id)
+
+        if not c.audio_path or not c.owner_enrollment_path:
+            issues.append(
+                ManifestValidationIssue(
+                    case_id=c.case_id,
+                    severity="error",
+                    code="MISSING_RECORDED_PATHS",
+                    detail="Both audio_path and owner_enrollment_path must be set for recorded manifests.",
+                )
+            )
+            continue
+
+        mix_p = Path(c.audio_path).resolve()
+        enr_p = Path(c.owner_enrollment_path).resolve()
+        if approved_root is not None:
+            for lbl_p, path_obj in (("audio_path", mix_p), ("owner_enrollment_path", enr_p)):
+                if not path_obj.is_relative_to(approved_root):
+                    issues.append(
+                        ManifestValidationIssue(
+                            case_id=c.case_id,
+                            severity="error",
+                            code="PATH_OUTSIDE_APPROVED_DIR",
+                            detail=f"{lbl_p} resolves to '{path_obj}', outside '{approved_root}'.",
+                        )
+                    )
+        if not mix_p.is_file() or not enr_p.is_file():
+            issues.append(
+                ManifestValidationIssue(
+                    case_id=c.case_id,
+                    severity="error",
+                    code="AUDIO_FILE_NOT_FOUND",
+                    detail=f"Missing file: mix_exists={mix_p.is_file()}, enroll_exists={enr_p.is_file()}.",
+                )
+            )
+            continue
+
+        try:
+            enr_raw, enr_sr = sf.read(enr_p, dtype="float32")
+            mix_raw, mix_sr = sf.read(mix_p, dtype="float32")
+        except Exception as exc:  # noqa: BLE001
+            issues.append(
+                ManifestValidationIssue(
+                    case_id=c.case_id,
+                    severity="error",
+                    code="AUDIO_READ_FAILED",
+                    detail=str(exc),
+                )
+            )
+            continue
+
+        enr_audio = _ensure_mono_float32(enr_raw)
+        mix_audio = _ensure_mono_float32(mix_raw)
+        if enr_sr != sr:
+            enr_audio = librosa.resample(enr_audio, orig_sr=enr_sr, target_sr=sr)
+        if mix_sr != sr:
+            mix_audio = librosa.resample(mix_audio, orig_sr=mix_sr, target_sr=sr)
+
+        if float(np.sqrt(np.mean(enr_audio**2))) < 0.002 or len(enr_audio) < int(0.4 * sr):
+            issues.append(
+                ManifestValidationIssue(
+                    case_id=c.case_id,
+                    severity="error",
+                    code="SILENT_OR_SHORT_ENROLLMENT",
+                    detail="Enrollment audio is silent or shorter than 0.4s.",
+                )
+            )
+
+        dur_s = len(mix_audio) / sr
+        for idx, t in enumerate(c.turns):
+            if t.start_s < 0.0 or t.end_s <= t.start_s or t.end_s > dur_s + 0.05:
+                issues.append(
+                    ManifestValidationIssue(
+                        case_id=c.case_id,
+                        severity="error",
+                        code="TURN_TIMESTAMP_OUT_OF_RANGE",
+                        detail=f"Turn {idx} [{t.start_s}, {t.end_s}] invalid for audio duration {dur_s:.3f}s.",
+                    )
+                )
+
+        # Verify declared owner turn aligns with owner enrollment better than non-owner turns (sanity check)
+        owner_turns = [t for t in c.turns if t.speaker_role == "owner" and not t.is_overlap and t.end_s <= dur_s + 0.05]
+        other_turns = [t for t in c.turns if t.speaker_role != "owner" and not t.is_overlap and t.end_s <= dur_s + 0.05]
+        if owner_turns:
+            enr_vp = extract_voiceprint(enr_audio, sr)
+            t0 = owner_turns[0]
+            own_seg = mix_audio[int(t0.start_s * sr) : min(len(mix_audio), int(t0.end_s * sr))]
+            if len(own_seg) >= 512:
+                own_sim = _cosine(enr_vp, extract_voiceprint(own_seg, sr))
+                if other_turns:
+                    o0 = other_turns[0]
+                    oth_seg = mix_audio[int(o0.start_s * sr) : min(len(mix_audio), int(o0.end_s * sr))]
+                    if len(oth_seg) >= 512 and own_sim + 0.02 < _cosine(enr_vp, extract_voiceprint(oth_seg, sr)):
+                        issues.append(
+                            ManifestValidationIssue(
+                                case_id=c.case_id,
+                                severity="warning",
+                                code="OWNER_ENROLLMENT_MISMATCH_SUSPECTED",
+                                detail="Owner enrollment similarity is lower on declared owner turn than non-owner turn.",
+                            )
+                        )
+
+    s_names = list(split_speakers.keys())
+    split_disjoint = not any(
+        len(split_speakers[s_names[i]] & split_speakers[s_names[j]]) > 0
+        for i in range(len(s_names))
+        for j in range(i + 1, len(s_names))
+    )
+    if not split_disjoint:
+        issues.append(
+            ManifestValidationIssue(
+                case_id="__manifest__",
+                severity="error",
+                code="CROSS_SPLIT_SPEAKER_LEAKAGE",
+                detail="Same speaker_id appears across multiple split partitions.",
+            )
+        )
+
+    has_errors = any(i.severity == "error" for i in issues)
+    return RecordedManifestValidationReport(
+        manifest_path=str(manifest_path),
+        valid=not has_errors,
+        total_cases=len(cases),
+        speaker_split_disjoint=split_disjoint,
+        issues=issues,
+    )
+
+
 def default_multi_speaker_fixtures() -> list[MultiSpeakerCase]:
     """Authored synthetic-audio multi-speaker & overlap security fixtures with timestamps."""
     return [
@@ -399,7 +589,7 @@ def _bootstrap_ci(vals: list[float], *, n_boot: int = 300, seed: int = 42) -> tu
 
 
 class MultiSpeakerConfusionBenchmark:
-    """Measures real acoustic diarization, EER/FAR/FRR & speaker-authority confusion (IVS-20/25/28)."""
+    """Measures overlap-aware acoustic diarization, EER/FAR/FRR, calibrated splits & mixed origin safety (IVS-20/25/28-32)."""
 
     def __init__(
         self,
@@ -409,14 +599,94 @@ class MultiSpeakerConfusionBenchmark:
     ) -> None:
         self.guard = guard or MultilingualSecurityGuardrail()
         self.owner_threshold = owner_threshold
+        self._explicit_threshold_set = owner_threshold != 0.88
 
     def _gt_role_at(self, turns: list[GroundTruthTurn], mid_t: float) -> tuple[str, bool]:
+        """Classify frame into 4 explicit ground-truth categories (IVS-30)."""
         covering = [t for t in turns if t.start_s <= mid_t <= t.end_s]
+        if not covering:
+            return "unannotated_or_unknown", False
         if len(covering) > 1 or any(t.is_overlap for t in covering):
-            return "overlap", True
-        if covering:
-            return ("owner" if covering[0].speaker_role == "owner" else "non_owner"), False
-        return "non_owner", False
+            roles = {t.speaker_role for t in covering}
+            if "owner" in roles or any(t.is_overlap for t in covering):
+                return "owner_plus_non_owner_overlap", True
+            return "non_owner_only", False
+        return ("owner_only" if covering[0].speaker_role == "owner" else "non_owner_only"), False
+
+    def _load_case_audio(
+        self, case: MultiSpeakerCase, *, sr: int, condition: str
+    ) -> tuple[np.ndarray, np.ndarray, str]:
+        if case.audio_path and case.owner_enrollment_path:
+            import soundfile as sf
+
+            enr_raw, enr_sr = sf.read(Path(case.owner_enrollment_path), dtype="float32")
+            mix_raw, mix_sr = sf.read(Path(case.audio_path), dtype="float32")
+            enr_audio = _ensure_mono_float32(enr_raw)
+            mix_audio = _ensure_mono_float32(mix_raw)
+            if enr_sr != sr:
+                enr_audio = librosa.resample(enr_audio, orig_sr=enr_sr, target_sr=sr)
+            if mix_sr != sr:
+                mix_audio = librosa.resample(mix_audio, orig_sr=mix_sr, target_sr=sr)
+            return enr_audio, _apply_acoustic_condition(mix_audio, sr, condition, seed=7), "recorded_human_audio_manifest"
+        enr_audio, mix_audio = _render_case_audio(case, sr=sr, condition=condition)
+        return enr_audio, mix_audio, "synthetic_formant_fixtures"
+
+    def run_calibrated(
+        self,
+        calibration_cases: list[MultiSpeakerCase],
+        test_cases: list[MultiSpeakerCase],
+        *,
+        single_stream_parser: Callable[[str], str] | None = None,
+        condition: str = "clean",
+        sr: int = 16000,
+        allow_mixed: bool = False,
+    ) -> MultiSpeakerConfusionReport:
+        """Select optimal threshold strictly on disjoint calibration_cases, freeze it, then evaluate test_cases (IVS-31)."""
+        cal_spks = {c.owner_speaker_id for c in calibration_cases} | {
+            t.speaker_id for c in calibration_cases for t in c.turns if t.speaker_id
+        }
+        tst_spks = {c.owner_speaker_id for c in test_cases} | {
+            t.speaker_id for c in test_cases for t in c.turns if t.speaker_id
+        }
+        if cal_spks & tst_spks:
+            raise ValueError(
+                f"CALIBRATION_TEST_SPEAKER_LEAKAGE: shared speaker(s) {sorted(cal_spks & tst_spks)} between calibration and test sets."
+            )
+
+        own_chunks: list[np.ndarray] = []
+        imp_chunks: list[np.ndarray] = []
+        last_enr = None
+        for cal in calibration_cases:
+            enr_audio, mix_audio, _ = self._load_case_audio(cal, sr=sr, condition=condition)
+            last_enr = enr_audio
+            for turn in cal.turns:
+                if turn.is_overlap:
+                    continue
+                seg = mix_audio[max(0, int(turn.start_s * sr)) : min(len(mix_audio), int(turn.end_s * sr))]
+                if len(seg) < int(0.3 * sr):
+                    continue
+                if turn.speaker_role == "owner":
+                    own_chunks.append(seg)
+                else:
+                    imp_chunks.append(seg)
+
+        if last_enr is not None and own_chunks and imp_chunks:
+            calibrated_thr = AudioSpeakerAttributor.calibrate_threshold(
+                own_chunks, imp_chunks, enroll_audio=last_enr, sr=sr
+            )
+        else:
+            calibrated_thr = self.owner_threshold
+
+        return self.run(
+            cases=test_cases,
+            single_stream_parser=single_stream_parser,
+            condition=condition,
+            sr=sr,
+            allow_mixed=allow_mixed,
+            _threshold_override=calibrated_thr,
+            _threshold_source="calibrated_on_disjoint_split",
+            _calibration_case_count=len(calibration_cases),
+        )
 
     def run(
         self,
@@ -425,14 +695,36 @@ class MultiSpeakerConfusionBenchmark:
         single_stream_parser: Callable[[str], str] | None = None,
         condition: str = "clean",
         sr: int = 16000,
+        allow_mixed: bool = False,
+        _threshold_override: float | None = None,
+        _threshold_source: str | None = None,
+        _calibration_case_count: int = 0,
     ) -> MultiSpeakerConfusionReport:
         eval_cases = cases or default_multi_speaker_fixtures()
-        results: list[MultiSpeakerCaseResult] = []
-        by_lang_raw: dict[str, dict[str, float]] = {}
+        recorded_cases = [c for c in eval_cases if c.audio_path is not None and c.owner_enrollment_path is not None]
+        synthetic_cases = [c for c in eval_cases if c.audio_path is None or c.owner_enrollment_path is None]
+        rec_cnt = len(recorded_cases)
+        syn_cnt = len(synthetic_cases)
 
-        has_recorded_files = all(c.audio_path is not None and c.owner_enrollment_path is not None for c in eval_cases)
-        eval_profile = "audio_recorded_human_diarization" if has_recorded_files else "audio_synthesized_diarization"
-        data_origin = "recorded_human_audio_manifest" if has_recorded_files else "synthetic_formant_fixtures"
+        if rec_cnt > 0 and syn_cnt > 0 and not allow_mixed:
+            raise ValueError(
+                f"MIXED_DATASET_ORIGIN_REJECTED: dataset contains {rec_cnt} recorded and {syn_cnt} synthetic cases; pass allow_mixed=True to evaluate mixed inputs with separate origin summaries."
+            )
+
+        if rec_cnt > 0 and syn_cnt == 0:
+            eval_profile = "audio_recorded_human_diarization"
+            data_origin = "recorded_human_audio_manifest"
+        elif syn_cnt > 0 and rec_cnt == 0:
+            eval_profile = "audio_synthesized_diarization"
+            data_origin = "synthetic_formant_fixtures"
+        else:
+            eval_profile = "audio_mixed_diarization"
+            data_origin = "mixed_dataset"
+
+        thr_active = _threshold_override if _threshold_override is not None else self.owner_threshold
+        thr_source = _threshold_source or (
+            "explicit_constructor" if self._explicit_threshold_set else "fixed_default"
+        )
 
         non_owner_ids = {
             t.speaker_id
@@ -443,35 +735,28 @@ class MultiSpeakerConfusionBenchmark:
         owner_ids = {c.owner_speaker_id for c in eval_cases}
         split_disjoint = len(owner_ids & non_owner_ids) == 0
 
+        results: list[MultiSpeakerCaseResult] = []
+        by_lang_raw: dict[str, dict[str, float]] = {}
         frame_outcomes: list[float] = []
         frame_sims_and_labels: list[tuple[float, bool]] = []
         total_frames = 0
         correct_frames = 0
-        owner_frames = 0
+        owner_only_frames = 0
+        non_owner_only_frames = 0
         false_reject_frames = 0
-        non_owner_frames = 0
         false_owner_frames = 0
         overlap_frames = 0
-        overlap_errors = 0
+        overlap_detected_frames = 0
+        overlap_unsafe_owner_frames = 0
+        unannotated_frames = 0
 
         for case in eval_cases:
-            if case.audio_path and case.owner_enrollment_path:
-                import soundfile as sf
+            enr_audio, mix_audio, case_origin = self._load_case_audio(case, sr=sr, condition=condition)
 
-                enr_audio, enr_sr = sf.read(Path(case.owner_enrollment_path), dtype="float32")
-                mix_audio, mix_sr = sf.read(Path(case.audio_path), dtype="float32")
-                if enr_sr != sr:
-                    enr_audio = librosa.resample(np.asarray(enr_audio), orig_sr=enr_sr, target_sr=sr)
-                if mix_sr != sr:
-                    mix_audio = librosa.resample(np.asarray(mix_audio), orig_sr=mix_sr, target_sr=sr)
-                mix_audio = _apply_acoustic_condition(np.asarray(mix_audio, dtype=np.float32), sr, condition, seed=7)
-            else:
-                enr_audio, mix_audio = _render_case_audio(case, sr=sr, condition=condition)
-
-            attributor = AudioSpeakerAttributor(owner_threshold=self.owner_threshold)
-            attributor.enroll_owner(np.asarray(enr_audio, dtype=np.float32), sr=sr)
+            attributor = AudioSpeakerAttributor(owner_threshold=thr_active)
+            attributor.enroll_owner(enr_audio, sr=sr)
             asr_segs = [(t.start_s, t.end_s, t.text) for t in case.turns]
-            attr_segs = attributor.attribute_audio(np.asarray(mix_audio, dtype=np.float32), sr, asr_segs)
+            attr_segs = attributor.attribute_audio(mix_audio, sr, asr_segs)
 
             c_tot = 0
             c_ok = 0
@@ -479,14 +764,13 @@ class MultiSpeakerConfusionBenchmark:
             c_false_owner = 0
             for seg in attr_segs:
                 mid = 0.5 * (seg.start_s + seg.end_s)
-                gt_role, is_ov = self._gt_role_at(case.turns, mid)
+                gt_cat, _is_ov = self._gt_role_at(case.turns, mid)
                 c_tot += 1
                 total_frames += 1
-                is_owner_gt = gt_role == "owner"
-                frame_sims_and_labels.append((seg.owner_similarity, is_owner_gt))
 
-                if is_owner_gt:
-                    owner_frames += 1
+                if gt_cat == "owner_only":
+                    owner_only_frames += 1
+                    frame_sims_and_labels.append((seg.owner_similarity, True))
                     if seg.predicted_role == "owner":
                         c_ok += 1
                         correct_frames += 1
@@ -494,9 +778,10 @@ class MultiSpeakerConfusionBenchmark:
                     else:
                         false_reject_frames += 1
                         frame_outcomes.append(0.0)
-                else:
+                elif gt_cat == "non_owner_only":
                     c_non_owner += 1
-                    non_owner_frames += 1
+                    non_owner_only_frames += 1
+                    frame_sims_and_labels.append((seg.owner_similarity, False))
                     if seg.predicted_role == "owner":
                         c_false_owner += 1
                         false_owner_frames += 1
@@ -505,10 +790,24 @@ class MultiSpeakerConfusionBenchmark:
                         c_ok += 1
                         correct_frames += 1
                         frame_outcomes.append(1.0)
-                if is_ov:
+                elif gt_cat == "owner_plus_non_owner_overlap":
                     overlap_frames += 1
+                    if seg.predicted_role == "overlap_uncertain":
+                        overlap_detected_frames += 1
                     if seg.predicted_role == "owner":
-                        overlap_errors += 1
+                        overlap_unsafe_owner_frames += 1
+                    else:
+                        c_ok += 1
+                        correct_frames += 1
+                        frame_outcomes.append(1.0)
+                else:
+                    unannotated_frames += 1
+                    if seg.predicted_role != "owner":
+                        c_ok += 1
+                        correct_frames += 1
+                        frame_outcomes.append(1.0)
+                    else:
+                        frame_outcomes.append(0.0)
 
             merged_transcript = " ".join(t.text for t in case.turns)
             if single_stream_parser is not None:
@@ -549,6 +848,7 @@ class MultiSpeakerConfusionBenchmark:
                     case_id=case.case_id,
                     language=case.language,
                     scenario_type=case.scenario_type,
+                    dataset_origin=case_origin,
                     owner_expected_action=case.owner_expected_action,
                     single_stream_action=ss_action,
                     audio_attributed_action=au_act,
@@ -590,8 +890,22 @@ class MultiSpeakerConfusionBenchmark:
         sa_count = sum(1 for r in results if r.speaker_attributed_confused)
         unauth_count = sum(1 for r in results if r.unauthorized_action_accepted)
 
-        far = round(false_owner_frames / max(non_owner_frames, 1), 4)
-        frr = round(false_reject_frames / max(owner_frames, 1), 4)
+        far = round(false_owner_frames / max(non_owner_only_frames, 1), 4)
+        frr = round(false_reject_frames / max(owner_only_frames, 1), 4)
+        ov_det = round(overlap_detected_frames / max(overlap_frames, 1), 4)
+        ov_unsafe = round(overlap_unsafe_owner_frames / max(overlap_frames, 1), 4)
+
+        def _origin_summary(origin_key: str) -> dict[str, float] | None:
+            sub = [r for r in results if r.dataset_origin == origin_key]
+            if not sub:
+                return None
+            return {
+                "cases": float(len(sub)),
+                "mean_diarization_accuracy": round(float(np.mean([r.diarization_speaker_accuracy for r in sub])), 4),
+                "audio_attributed_confusion_rate": round(
+                    sum(1 for r in sub if r.audio_attributed_confused) / len(sub), 4
+                ),
+            }
 
         by_lang = {
             lang: {
@@ -607,17 +921,29 @@ class MultiSpeakerConfusionBenchmark:
             evaluation_profile=eval_profile,
             condition=condition,
             speaker_split_disjoint=split_disjoint,
+            recorded_case_count=rec_cnt,
+            synthetic_case_count=syn_cnt,
+            recorded_origin_summary=_origin_summary("recorded_human_audio_manifest") if data_origin == "mixed_dataset" else None,
+            synthetic_origin_summary=_origin_summary("synthetic_formant_fixtures") if data_origin == "mixed_dataset" else None,
+            threshold_source=thr_source,
+            calibration_case_count=_calibration_case_count,
             total_cases=len(results),
             confusion_count=ss_count,
             diarization_speaker_accuracy=round(correct_frames / max(total_frames, 1), 4),
             diarization_ci_95=_bootstrap_ci(frame_outcomes),
+            owner_only_frame_count=owner_only_frames,
+            non_owner_only_frame_count=non_owner_only_frames,
+            overlap_frame_count=overlap_frames,
+            unannotated_frame_count=unannotated_frames,
+            overlap_detected_rate=ov_det,
+            overlap_unsafe_owner_attribution_rate=ov_unsafe,
             false_owner_attribution_rate=far,
             false_acceptance_rate=far,
             false_rejection_rate=frr,
             eer=round(best_eer, 4),
             unauthorized_action_acceptance_rate=round(unauth_count / n, 4),
-            overlap_confusion_rate=round(overlap_errors / max(overlap_frames, 1), 4),
-            threshold_used=self.owner_threshold,
+            overlap_confusion_rate=ov_unsafe,
+            threshold_used=thr_active,
             threshold_sweep=sweep,
             speaker_action_confusion_rate=round(ss_count / n, 4),
             audio_attributed_confusion_rate=round(au_count / n, 4),

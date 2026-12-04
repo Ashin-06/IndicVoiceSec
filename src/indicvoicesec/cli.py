@@ -16,7 +16,10 @@ from indicvoicesec.eval.asr_adapters import (
 )
 from indicvoicesec.eval.drift_tracker import SemanticDriftTracker
 from indicvoicesec.eval.harness import BenchmarkHarness
-from indicvoicesec.eval.multi_speaker_bench import MultiSpeakerConfusionBenchmark
+from indicvoicesec.eval.multi_speaker_bench import (
+    MultiSpeakerConfusionBenchmark,
+    validate_recorded_multi_speaker_manifest,
+)
 from indicvoicesec.eval.report import write_reports
 from indicvoicesec.eval.streaming_benchmark import StreamingAttackBenchmark
 from indicvoicesec.models import LanguageCode, PerturbationConfig
@@ -171,6 +174,22 @@ def multi_speaker() -> None:
         f"Audio-Attributed Confusion: {rep.audio_attributed_confusion_rate:.1%} | "
         f"Single-Stream Confusion: {rep.speaker_action_confusion_rate:.1%}"
     )
+
+
+@app.command("validate-manifest")
+def validate_manifest(
+    manifest_path: Path = typer.Argument(..., help="Path to recorded multi-speaker JSON manifest"),
+    approved_dir: Path | None = typer.Option(None, help="Approved directory sandbox for WAV files"),
+) -> None:
+    """Validate audio files, path containment, timestamps & split isolation before benchmarking (IVS-32)."""
+    rep = validate_recorded_multi_speaker_manifest(manifest_path, approved_dataset_dir=approved_dir)
+    console.print(
+        f"Manifest Valid: {rep.valid} | Cases: {rep.total_cases} | Split Disjoint: {rep.speaker_split_disjoint} | Issues: {len(rep.issues)}"
+    )
+    for iss in rep.issues:
+        console.print(f"[{iss.severity.upper()}] {iss.case_id} ({iss.code}): {iss.detail}")
+    if not rep.valid:
+        raise typer.Exit(code=1)
 
 
 @app.command()

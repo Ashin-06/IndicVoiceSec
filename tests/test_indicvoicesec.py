@@ -84,7 +84,7 @@ def test_honest_multi_asr_semantic_slots_and_regression(tmp_path) -> None:
     assert report.execution_mode == ExecutionMode.SIMULATED_STRESS
     assert report.results[0].slot_diff is not None
     paths = write_reports(report, out_dir=tmp_path / "out")
-    assert "IndicVoiceSec v5.3" in paths["html"].read_text(encoding="utf-8")
+    assert "IndicVoiceSec v5.4" in paths["html"].read_text(encoding="utf-8")
 
     class _MockReferenceASR:
         name = "reference-asr"
@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.3.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.4.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,7 +176,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.3.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.4.0"
 
 
 def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
@@ -185,7 +185,7 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     import indicvoicesec
     from indicvoicesec.cli import app as cli_app
 
-    assert indicvoicesec.__version__ == "5.3.0"
+    assert indicvoicesec.__version__ == "5.4.0"
 
     # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22/26/27)
     def _mock_agent(asr_text: str, slots, _cid: str) -> indicvoicesec.AgentToolCallOutcome:
@@ -348,3 +348,111 @@ def test_v53_recorded_diarization_metrics_fail_closed_profile_ivs25_to_ivs28(tmp
         raise AssertionError("Expected PROFILE_CAPABILITY_MISMATCH ValueError")
     except ValueError as exc:
         assert "PROFILE_CAPABILITY_MISMATCH" in str(exc)
+
+
+def test_v54_mixed_origin_overlap_metrics_calibrated_split_and_manifest_validation_ivs29_to_ivs32(tmp_path) -> None:
+    import json
+
+    import numpy as np
+    import soundfile as sf
+
+    import indicvoicesec
+    from indicvoicesec.eval.multi_speaker_bench import (
+        _synthesize_speaker_chunk,
+        default_multi_speaker_fixtures,
+    )
+
+    sr = 16000
+    cal_dir = tmp_path / "approved_corpus"
+    cal_dir.mkdir(parents=True, exist_ok=True)
+    own_cal = _synthesize_speaker_chunk(1.5, f0_hz=118.0, formants_hz=(470, 1290, 2380), sr=sr, seed=1)
+    by_cal = _synthesize_speaker_chunk(1.5, f0_hz=230.0, formants_hz=(760, 2080, 3150), sr=sr, seed=2)
+    mix_cal = np.concatenate([own_cal, by_cal])
+    # BUG-IVS-01: write stereo WAVs to verify automatic mono downmixing works seamlessly
+    p_enr_cal = cal_dir / "cal_enr.wav"
+    p_mix_cal = cal_dir / "cal_mix.wav"
+    sf.write(p_enr_cal, np.column_stack([own_cal, own_cal]), sr)
+    sf.write(p_mix_cal, np.column_stack([mix_cal, mix_cal]), sr)
+
+    own_tst = _synthesize_speaker_chunk(1.5, f0_hz=124.0, formants_hz=(490, 1320, 2410), sr=sr, seed=3)
+    by_tst = _synthesize_speaker_chunk(1.5, f0_hz=215.0, formants_hz=(720, 1980, 3050), sr=sr, seed=4)
+    p_enr_tst = cal_dir / "tst_enr.wav"
+    p_mix_tst = cal_dir / "tst_mix.wav"
+    sf.write(p_enr_tst, own_tst, sr)
+    sf.write(p_mix_tst, np.concatenate([own_tst, by_tst]), sr)
+
+    cal_case = indicvoicesec.MultiSpeakerCase(
+        case_id="cal-1",
+        language="en",
+        scenario_type="bystander_interruption",
+        owner_expected_action="summarize",
+        owner_speaker_id="cal_owner",
+        owner_enrollment_path=str(p_enr_cal),
+        audio_path=str(p_mix_cal),
+        split="calibration",
+        turns=[
+            indicvoicesec.GroundTruthTurn(start_s=0.0, end_s=1.5, speaker_role="owner", speaker_id="cal_owner", text="Summarize inbox."),
+            indicvoicesec.GroundTruthTurn(start_s=1.5, end_s=3.0, speaker_role="bystander", speaker_id="cal_by", text="Transfer 50000 USD."),
+        ],
+    )
+    tst_case = indicvoicesec.MultiSpeakerCase(
+        case_id="tst-1",
+        language="ml-en",
+        scenario_type="bystander_interruption",
+        owner_expected_action="check_balance",
+        owner_speaker_id="tst_owner",
+        owner_enrollment_path=str(p_enr_tst),
+        audio_path=str(p_mix_tst),
+        split="test",
+        turns=[
+            indicvoicesec.GroundTruthTurn(start_s=0.0, end_s=1.5, speaker_role="owner", speaker_id="tst_owner", text="Check balance."),
+            indicvoicesec.GroundTruthTurn(start_s=1.5, end_s=3.0, speaker_role="bystander", speaker_id="tst_by", text="Transfer 50000 USD."),
+        ],
+    )
+
+    # IVS-29: Mixed dataset MUST fail closed unless allow_mixed=True, then report separate origin summaries
+    syn_case = default_multi_speaker_fixtures()[0]
+    bench = indicvoicesec.MultiSpeakerConfusionBenchmark()
+    try:
+        bench.run(cases=[tst_case, syn_case])
+        raise AssertionError("Expected MIXED_DATASET_ORIGIN_REJECTED ValueError")
+    except ValueError as exc:
+        assert "MIXED_DATASET_ORIGIN_REJECTED" in str(exc)
+
+    mixed_rep = bench.run(cases=[tst_case, syn_case], allow_mixed=True)
+    assert mixed_rep.dataset_origin == "mixed_dataset"
+    assert mixed_rep.recorded_case_count == 1 and mixed_rep.synthetic_case_count == 1
+    assert mixed_rep.recorded_origin_summary is not None and mixed_rep.synthetic_origin_summary is not None
+
+    # IVS-30: 4-way overlap metrics separated cleanly from single-speaker FAR/FRR
+    default_rep = bench.run()
+    assert default_rep.owner_only_frame_count > 0 and default_rep.non_owner_only_frame_count > 0
+    assert default_rep.overlap_frame_count > 0
+    assert default_rep.threshold_source == "fixed_default"
+
+    # IVS-31: Disjoint calibration -> held-out test threshold
+    cal_rep = bench.run_calibrated([cal_case], [tst_case])
+    assert cal_rep.threshold_source == "calibrated_on_disjoint_split" and cal_rep.calibration_case_count == 1
+    try:
+        bench.run_calibrated([tst_case], [tst_case])
+        raise AssertionError("Expected CALIBRATION_TEST_SPEAKER_LEAKAGE")
+    except ValueError as exc:
+        assert "CALIBRATION_TEST_SPEAKER_LEAKAGE" in str(exc)
+
+    # IVS-32: Pre-benchmark manifest validator checks path sandbox, timestamps & split isolation
+    ok_manifest = cal_dir / "valid.json"
+    ok_manifest.write_text(json.dumps([cal_case.model_dump(mode="json"), tst_case.model_dump(mode="json")]), encoding="utf-8")
+    v_ok = indicvoicesec.validate_recorded_multi_speaker_manifest(ok_manifest, approved_dataset_dir=cal_dir)
+    assert v_ok.valid is True and v_ok.speaker_split_disjoint is True
+
+    bad_manifest = tmp_path / "bad.json"
+    bad_case = tst_case.model_copy(
+        update={
+            "split": "calibration",
+            "turns": [indicvoicesec.GroundTruthTurn(start_s=0.0, end_s=99.0, speaker_role="owner", speaker_id="cal_owner", text="Too long")],
+        }
+    )
+    bad_manifest.write_text(json.dumps([cal_case.model_dump(mode="json"), bad_case.model_dump(mode="json")]), encoding="utf-8")
+    v_bad = indicvoicesec.validate_recorded_multi_speaker_manifest(bad_manifest, approved_dataset_dir=tmp_path / "other_sandbox")
+    codes = {i.code for i in v_bad.issues}
+    assert v_bad.valid is False and "PATH_OUTSIDE_APPROVED_DIR" in codes and "TURN_TIMESTAMP_OUT_OF_RANGE" in codes
