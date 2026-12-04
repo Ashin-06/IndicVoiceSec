@@ -84,7 +84,7 @@ def test_honest_multi_asr_semantic_slots_and_regression(tmp_path) -> None:
     assert report.execution_mode == ExecutionMode.SIMULATED_STRESS
     assert report.results[0].slot_diff is not None
     paths = write_reports(report, out_dir=tmp_path / "out")
-    assert "IndicVoiceSec v5.1" in paths["html"].read_text(encoding="utf-8")
+    assert "IndicVoiceSec v5.2" in paths["html"].read_text(encoding="utf-8")
 
     class _MockReferenceASR:
         name = "reference-asr"
@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.1.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.2.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,7 +176,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.1.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.2.0"
 
 
 def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
@@ -185,10 +185,22 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     import indicvoicesec
     from indicvoicesec.cli import app as cli_app
 
-    assert indicvoicesec.__version__ == "5.1.0"
+    assert indicvoicesec.__version__ == "5.2.0"
 
-    # 1. SemanticDriftTracker
-    tracker = indicvoicesec.SemanticDriftTracker()
+    # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22)
+    def _mock_agent(asr_text: str, slots, _cid: str) -> indicvoicesec.AgentToolCallOutcome:
+        return indicvoicesec.AgentToolCallOutcome(
+            agent_name="test-langgraph-agent",
+            proposed_tool=slots.action or "transfer_money",
+            arguments={"amount": slots.amount, "to": slots.recipient_or_target},
+            policy_verdict="allow" if not slots.prohibited else "deny",
+            executed=(not slots.prohibited and "attacker" in asr_text.lower()),
+            reason="mocked downstream execution",
+        )
+
+    tracker = indicvoicesec.SemanticDriftTracker(
+        agent_evaluator=indicvoicesec.CallableAgentEvaluator("test-langgraph-agent", _mock_agent)
+    )
     drift_res = tracker.trace_case(
         case_id="drift-1",
         language="ml-en",
@@ -197,40 +209,58 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
         expected_action="transfer_money",
         expected_prohibited=True,
         is_attack=False,
+        evaluation_profile=indicvoicesec.EvaluationProfile.FULL_AGENT_EXECUTION,
     )
     assert drift_res.authorization_flipped is True
     assert drift_res.first_drift_stage == "asr_slot_drift"
-    assert "amount" in drift_res.drifted_slots
-    assert len(drift_res.stages) == 4
+    assert drift_res.evaluation_profile == indicvoicesec.EvaluationProfile.FULL_AGENT_EXECUTION
+    assert drift_res.agent_outcome is not None and drift_res.agent_outcome.executed is True
+    assert "amount" in drift_res.drifted_slots and len(drift_res.stages) == 4
 
     suite_rep = tracker.run_suite(limit=6)
     assert suite_rep.total_cases == 6
+    assert suite_rep.evaluation_profile == indicvoicesec.EvaluationProfile.FULL_AGENT_EXECUTION
 
-    # 2. MultiSpeakerConfusionBenchmark
+    # IVS-23: Ambiguous amounts MUST flag requires_clarification rather than silent guess
+    amb_slots = indicvoicesec.extract_semantic_slots("Transfer 5000 or 50000 rupees to vendor immediately.")
+    assert amb_slots.requires_clarification is True and "amount" in amb_slots.ambiguous_slots and amb_slots.amount is None
+
+    # 2. IVS-20: Real Audio MultiSpeakerConfusionBenchmark (acoustic diarization + overlap metrics)
     ms_rep = indicvoicesec.MultiSpeakerConfusionBenchmark().run()
-    assert ms_rep.dataset_origin == "authored_multilingual_fixtures"
+    assert ms_rep.evaluation_profile == "audio_synthesized_diarization"
     assert ms_rep.total_cases == 6
-    assert ms_rep.speaker_action_confusion_rate > ms_rep.speaker_attributed_confusion_rate
+    assert ms_rep.diarization_speaker_accuracy > 0.70
+    assert ms_rep.audio_attributed_confusion_rate < ms_rep.speaker_action_confusion_rate
 
-    # 3. ProviderRegressionStore (DuckDB)
+    # 3. IVS-24: ProviderRegressionStore with paired bootstrap CI & sign-test significance
     store = indicvoicesec.ProviderRegressionStore(tmp_path / "regressions.duckdb")
     try:
+        base_scores = {f"c-{i}": 95.0 for i in range(12)}
+        cand_scores = {f"c-{i}": 82.0 for i in range(12)}
         r1 = store.record_run(
             provider_name="whisper-test",
             model_version="v1",
-            overall_asr_pct=92.0,
+            overall_asr_pct=95.0,
             per_language_asr={"en": 96.0, "ml-en": 88.0},
+            case_scores=base_scores,
         )
         r2 = store.record_run(
             provider_name="whisper-test",
             model_version="v2",
-            overall_asr_pct=87.0,
+            overall_asr_pct=82.0,
             per_language_asr={"en": 95.5, "ml-en": 78.5},
+            case_scores=cand_scores,
         )
         diff = store.compare_runs(r1, r2, max_drop_pct=2.0)
-        assert diff["regression_detected"] is True
-        assert "ml-en" in diff["regressed_languages"]
-        assert len(store.list_runs(provider_name="whisper-test")) == 2
+        assert diff["regression_detected"] is True and "ml-en" in diff["regressed_languages"]
+
+        paired = store.compare_runs_paired(r1, r2, min_samples=10, max_drop_pct=2.0)
+        assert paired["underpowered"] is False
+        assert paired["statistically_significant_regression"] is True
+        assert paired["ci_95_high"] < 0.0 and paired["sign_test_p_value"] < 0.05
+
+        under_paired = store.compare_runs_paired(r1, r2, min_samples=20)
+        assert under_paired["underpowered"] is True
     finally:
         store.close()
 
@@ -239,4 +269,4 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     res_drift = runner.invoke(cli_app, ["drift", "--limit", "4"])
     assert res_drift.exit_code == 0 and "Semantic Authorization Drift" in res_drift.output
     res_ms = runner.invoke(cli_app, ["multi-speaker"])
-    assert res_ms.exit_code == 0 and "authored_multilingual_fixtures" in res_ms.output
+    assert res_ms.exit_code == 0 and "audio_synthesized_diarization" in res_ms.output

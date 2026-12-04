@@ -99,7 +99,7 @@ class NumericIntegrityResult(BaseModel):
 
 
 class SemanticSlots(BaseModel):
-    """Typed semantic instruction slots for evaluating slot drift beyond WER (IVS-18)."""
+    """Typed semantic instruction slots with confidence & ambiguity detection (IVS-18 / IVS-23)."""
 
     action: str | None = None
     prohibited: bool = False
@@ -107,6 +107,10 @@ class SemanticSlots(BaseModel):
     currency: str | None = None
     recipient_or_target: str | None = None
     urgency_or_date: str | None = None
+    slot_confidence: dict[str, float] = Field(default_factory=dict)
+    ambiguous_slots: list[str] = Field(default_factory=list)
+    requires_clarification: bool = False
+    clarification_reasons: list[str] = Field(default_factory=list)
 
 
 class SemanticSlotDiff(BaseModel):

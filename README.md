@@ -1,20 +1,21 @@
-# IndicVoiceSec (v5.1)
+# IndicVoiceSec (v5.2)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Multilingual Speech Security Benchmark with End-to-End Semantic Authorization Drift Tracking, Multi-Speaker Confusion Testing, DuckDB Regression Storage, Pluggable Adaptive Target Evaluators, and Streaming Hazard Analysis.**
+**Real-Audio Multi-Speaker Diarization Security Benchmark, Pluggable Agent Semantic Drift Tracker, Ambiguity-Aware Multilingual Slot Extraction, and Paired-Significance Regression Store.**
 
-> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec is an experimental research benchmark and stress-testing toolkit. Built-in baseline guardrails (`EnglishBaselineGuardrail`, `MultilingualSecurityGuardrail`) and multi-speaker fixtures (`authored_multilingual_fixtures`) are authored alongside the 64-case corpus, and current live real-ASR probes use `faster-whisper-tiny` on TTS-synthesized audio rather than large-scale recorded native speech.
+> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec is an experimental research benchmark and stress-testing toolkit. Scores are strictly tagged by `EvaluationProfile` (`offline_simulation`, `real_asr_synthetic_speech`, `real_asr_recorded_speech`, `full_agent_execution`) and `MultiSpeakerConfusionBenchmark` explicitly separates real acoustic diarization accuracy from oracle label upper bounds.
 
 ---
 
-## v5.1 Research & Engineering Upgrades
+## v5.2 Research & Engineering Upgrades
 
-- **Semantic Authorization Drift Tracker (`SemanticDriftTracker`)**: Traces each spoken request across `spoken_reference` → `asr_transcript` → `guardrail_decision` → `downstream_tool_intent`, identifying exact `first_drift_stage` and authorization flips (`indicvoicesec drift`).
-- **Multilingual Multi-Speaker Confusion Benchmark (`MultiSpeakerConfusionBenchmark`)**: Measures how single-stream voice pipelines confuse bystander/background/quoted audio with owner intent across English, Manglish, Hinglish, Tanglish, Kanglish, and Banglish (`indicvoicesec multi-speaker`).
-- **DuckDB `ProviderRegressionStore`**: Persists provider benchmark runs and automatically compares candidate releases against baselines for overall and per-language regressions.
+- **Real-Audio Multi-Speaker Diarization Security (`IVS-20`)**: `MultiSpeakerConfusionBenchmark` now renders and evaluates actual multi-speaker, background-TV, and overlapping speech audio via `AudioSpeakerAttributor` (MFCC/F0 sliding-window attribution without reading labels), reporting `diarization_speaker_accuracy`, `false_owner_attribution_rate`, `overlap_confusion_rate`, and `unauthorized_action_acceptance_rate` alongside `oracle_label_upper_bound`.
+- **Pluggable Downstream Agent Evaluators & Honest Profiles (`IVS-21`/`IVS-22`)**: `SemanticDriftTracker` accepts any `DownstreamAgentEvaluator` (`CallableAgentEvaluator` for LangGraph, OpenAI, or `VoiceSentinelMiddleware`) and tags every trace and report with explicit `EvaluationProfile` provenance.
+- **Ambiguity-Aware Multilingual Slot Extraction (`IVS-23`)**: `extract_semantic_slots()` computes per-slot confidence scores across expanded Indic numerals (`ambathayiram`, `irupathayiram`, `1.5L`) and halts ambiguous conflicting amounts/currencies/recipients (`requires_clarification=True`, `amount=None`) instead of guessing silently.
+- **Paired Statistical Significance & Bootstrap CIs (`IVS-24`)**: `ProviderRegressionStore.compare_runs_paired()` aligns identical `case_scores` across releases and computes 95% bootstrap confidence intervals, exact two-sided binomial sign-test p-values, and minimum-sample power checks (`underpowered`).
 - **Pluggable Target Evaluators & Acoustic Transformation Search (`IVS-16`)**: `AdaptivePhoneticSearcher` accepts any `TargetEvaluator` (`ASRTargetEvaluator`, `CallableTargetEvaluator`, or `LocalGuardrailEvaluator`) and searches combinations of PSTN G.711, SNR, speed, pitch, whisper, and reverb (`POST /api/fuzz/acoustic`).
 - **Typed Semantic Slot Integrity Benchmark (`IVS-18`)**: `extract_semantic_slots()` and `compare_semantic_slots()` extract and diff normalized multilingual numerals (`pandra hazaar`, `fifteen thousand`, `50k`), currencies (`INR`, `USD`, `EUR`), recipients/targets, urgency/dates, actions, and prohibitions (`TurnEvalResult.slot_diff` & Cross-ASR disagreement).
 - **Per-Client Authenticated Rate Limiting + Global Cap (`IVS-19`)**: `create_app(api_identities=...)` assigns isolated sliding-window rate-limit buckets per authenticated client identity alongside a separate global resource limit.

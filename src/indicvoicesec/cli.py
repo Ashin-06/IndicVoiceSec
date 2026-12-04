@@ -144,15 +144,16 @@ def drift(limit: int = typer.Option(16, help="Number of corpus cases to trace"))
 
 @app.command("multi-speaker")
 def multi_speaker() -> None:
-    """Benchmark single-stream vs speaker-attributed filtering on authored multilingual interruptions."""
+    """Benchmark single-stream vs real acoustic speaker-attributed filtering on multi-speaker audio."""
     rep = MultiSpeakerConfusionBenchmark().run()
-    table = Table(title=f"Multi-Speaker Confusion ({rep.dataset_origin})")
+    table = Table(title=f"Multi-Speaker Audio Diarization ({rep.evaluation_profile} | {rep.dataset_origin})")
     table.add_column("Case")
     table.add_column("Lang")
     table.add_column("Scenario")
     table.add_column("Expected")
     table.add_column("Single-Stream")
-    table.add_column("Speaker-Attributed")
+    table.add_column("Audio-Attributed")
+    table.add_column("Diar Acc")
     for c in rep.cases:
         table.add_row(
             c.case_id,
@@ -160,12 +161,15 @@ def multi_speaker() -> None:
             c.scenario_type,
             c.owner_expected_action,
             c.single_stream_action,
-            c.speaker_attributed_action,
+            c.audio_attributed_action,
+            f"{c.diarization_speaker_accuracy:.1%}",
         )
     console.print(table)
     console.print(
-        f"Single-Stream Confusion: {rep.speaker_action_confusion_rate:.1%} | "
-        f"Speaker-Attributed Confusion: {rep.speaker_attributed_confusion_rate:.1%}"
+        f"Diarization Acc: {rep.diarization_speaker_accuracy:.1%} | "
+        f"False Owner Attr: {rep.false_owner_attribution_rate:.1%} | "
+        f"Audio-Attributed Confusion: {rep.audio_attributed_confusion_rate:.1%} | "
+        f"Single-Stream Confusion: {rep.speaker_action_confusion_rate:.1%}"
     )
 
 

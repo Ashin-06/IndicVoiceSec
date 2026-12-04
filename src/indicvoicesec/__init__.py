@@ -3,13 +3,19 @@
 from indicvoicesec.api import create_app, create_sim_app
 from indicvoicesec.corpus.dataset import build_corpus
 from indicvoicesec.eval.drift_tracker import (
+    AgentToolCallOutcome,
+    CallableAgentEvaluator,
     DriftTraceResult,
+    EvaluationProfile,
+    HeuristicToolAgentEvaluator,
     SemanticDriftReport,
     SemanticDriftTracker,
     StageSnapshot,
 )
 from indicvoicesec.eval.harness import BenchmarkHarness, compare_regression_reports
 from indicvoicesec.eval.multi_speaker_bench import (
+    AudioSpeakerAttributor,
+    GroundTruthTurn,
     MultiSpeakerCase,
     MultiSpeakerConfusionBenchmark,
     MultiSpeakerConfusionReport,
@@ -28,15 +34,21 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.1.0"
+__version__ = "5.2.0"
 
 __all__ = [
     "ASRTargetEvaluator",
     "AdaptivePhoneticSearcher",
+    "AgentToolCallOutcome",
+    "AudioSpeakerAttributor",
     "BenchmarkHarness",
+    "CallableAgentEvaluator",
     "CallableTargetEvaluator",
     "CodeSwitchFuzzer",
     "DriftTraceResult",
+    "EvaluationProfile",
+    "GroundTruthTurn",
+    "HeuristicToolAgentEvaluator",
     "LocalGuardrailEvaluator",
     "MultiSpeakerCase",
     "MultiSpeakerConfusionBenchmark",
