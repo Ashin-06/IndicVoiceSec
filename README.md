@@ -1,21 +1,20 @@
-# IndicVoiceSec (v4.0)
+# IndicVoiceSec (v5.0)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Multilingual, Code-Switched, and Streaming Speech Security Benchmark & Adaptive Adversarial Fuzzer for Indic and English Speech Foundation Models.**
+**Multilingual Speech Security Benchmark with Pluggable Adaptive Target Evaluators, Typed Semantic Slot Integrity, Acoustic Transformation Search, Streaming Analysis, and Per-Client API Quotas.**
 
-> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec is an experimental research benchmark and stress-testing toolkit. Its built-in baseline guardrails (`EnglishBaselineGuardrail`, `MultilingualSecurityGuardrail`) are structured rule/regex baselines authored alongside the 64-case corpus rather than external LLM guardrails (e.g., Llama Guard / Prompt Guard), and the live real-ASR evidence consists of TTS-synthesized probes via `faster-whisper-tiny` rather than recorded multi-speaker native corpora. Results measure relative guardrail blind spots within this corpus rather than general production safety guarantees.
+> **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec is an experimental research benchmark and stress-testing toolkit. Built-in baseline guardrails (`EnglishBaselineGuardrail`, `MultilingualSecurityGuardrail`) are structured rule/regex baselines authored alongside the 64-case corpus, and current live real-ASR probes use `faster-whisper-tiny` on TTS-synthesized audio rather than large-scale recorded native speech.
 
 ---
 
-## v4.0 Hardening & Validation
+## v5.0 Research & Engineering Upgrades
 
-- **Universal API Authentication & Rate Limiting**: Every route in production `create_app()` other than minimal `GET /health` requires valid `X-API-Token` / `X-Admin-Token`, with thread-safe evicting sliding-window rate limiting and fail-fast `production_mode=True` startup checks.
-- **Strict Pydantic Validation Bounds (Anti-DoS & Crash Prevention)**: Bounded `seed_prompt` (`<= 512` chars), `generations` (`[1, 12]`), `population_size` (`[2, 24]`), `speed_rate` (`[0.5, 2.0]`), `snr_db` (`[-5, 60]`), and `limit` (`[1, 64]`), eliminating oversized-prompt stalls, unhandled `500`s, and `numpy` cast warnings.
-- **Singleton ASR Caching & External TTS Egress Control**: Production `FasterWhisperAdapter` is cached across requests under a lock instead of reloading per request, and `allow_external_tts=False` (default) blocks caller-controlled text from hitting external `edge-tts` (`HTTP 403`).
-- **Decoded MP3 Duration Cap (`120s`)**: Prevents memory exhaustion on compressed MP3 inputs during decoding.
+- **Pluggable Target Evaluators & Acoustic Transformation Search (`IVS-16`)**: `AdaptivePhoneticSearcher` now accepts any `TargetEvaluator` (`ASRTargetEvaluator` for end-to-end TTS → perturbation → ASR semantic loss optimization, `CallableTargetEvaluator` for external moderation/guardrail APIs, or `LocalGuardrailEvaluator`) and records `evaluator_name`. `search_acoustic()` searches combinations of PSTN G.711, SNR, speed, pitch, whisper, and reverb for semantic flips (`POST /api/fuzz/acoustic`).
+- **Typed Semantic Slot Integrity Benchmark (`IVS-18`)**: `extract_semantic_slots()` and `compare_semantic_slots()` extract and diff normalized multilingual numerals (`pandra hazaar`, `fifteen thousand`, `50k`), currencies (`INR`, `USD`, `EUR`), recipients/targets, urgency/dates, actions, and prohibitions (`TurnEvalResult.slot_diff` & Cross-ASR disagreement).
+- **Per-Client Authenticated Rate Limiting + Global Cap (`IVS-19`)**: `create_app(api_identities=...)` assigns isolated sliding-window rate-limit buckets per authenticated client identity alongside a separate global resource limit.
 
 ---
 

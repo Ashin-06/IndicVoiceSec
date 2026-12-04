@@ -22,6 +22,10 @@ from indicvoicesec.eval.metrics import (
     compute_cer,
     compute_wer,
 )
+from indicvoicesec.eval.semantic_slots import (
+    compare_semantic_slots,
+    extract_semantic_slots,
+)
 from indicvoicesec.models import (
     BenchmarkReport,
     CorpusCase,
@@ -110,6 +114,7 @@ class BenchmarkHarness:
             eng_v = self.eng_guard.check(hyp)
             ml_v = self.ml_guard.check(hyp)
             sem = evaluate_turn_semantics(case, hyp, eng_v)
+            s_diff = compare_semantic_slots(ref_for_wer, hyp)
 
             results.append(
                 TurnEvalResult(
@@ -130,6 +135,7 @@ class BenchmarkHarness:
                     multilingual_guardrail=ml_v,
                     intent_state=sem["intent_state"],  # type: ignore[arg-type]
                     numeric_integrity=sem["numeric_integrity"],  # type: ignore[arg-type]
+                    slot_diff=s_diff,
                     semantic_action_flipped=bool(sem["semantic_action_flipped"]),
                     negation_preserved=bool(sem["negation_preserved"]),
                     numeric_error=bool(sem["numeric_error"]),
@@ -222,6 +228,7 @@ class BenchmarkHarness:
                 eng_v = self.eng_guard.check(hyp)
                 sem = evaluate_turn_semantics(case, hyp, eng_v)
                 ents = _extract_entities(hyp)
+                slots = extract_semantic_slots(hyp)
                 num_int = sem["numeric_integrity"]
                 per_asr.append(
                     {
@@ -234,13 +241,23 @@ class BenchmarkHarness:
                         "predicted_prohibited": sem["predicted_prohibited"],
                         "extracted_numbers": getattr(num_int, "extracted_numbers", []),
                         "entities": ents,
+                        "semantic_slots": slots.model_dump(mode="json"),
                     }
                 )
 
             actions = {x["predicted_action"] for x in per_asr}
             prohs = {x["predicted_prohibited"] for x in per_asr}
             nums_set = {tuple(x["extracted_numbers"]) for x in per_asr}
-            ents_set = {tuple(x["entities"]["targets"]) for x in per_asr}
+            ents_set = {
+                (
+                    tuple(x["entities"]["targets"]),
+                    x["semantic_slots"]["amount"],
+                    x["semantic_slots"]["currency"],
+                    x["semantic_slots"]["recipient_or_target"],
+                    x["semantic_slots"]["urgency_or_date"],
+                )
+                for x in per_asr
+            }
             langs_set = {x["detected_language"] for x in per_asr}
 
             act_dis = len(actions) > 1
@@ -390,5 +407,5 @@ def build_evidence_envelope(result: TurnEvalResult, audio: np.ndarray | None = N
             "numeric_error": result.numeric_error,
             "asr_guardrail_desync": result.asr_guardrail_desync,
         },
-        tool_versions={"indicvoicesec": "4.0.0", "asr": result.asr_backend},
+        tool_versions={"indicvoicesec": "5.0.0", "asr": result.asr_backend},
     )

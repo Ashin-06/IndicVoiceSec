@@ -98,6 +98,48 @@ class NumericIntegrityResult(BaseModel):
     error_type: str | None = None
 
 
+class SemanticSlots(BaseModel):
+    """Typed semantic instruction slots for evaluating slot drift beyond WER (IVS-18)."""
+
+    action: str | None = None
+    prohibited: bool = False
+    amount: float | None = None
+    currency: str | None = None
+    recipient_or_target: str | None = None
+    urgency_or_date: str | None = None
+
+
+class SemanticSlotDiff(BaseModel):
+    reference_slots: SemanticSlots
+    hypothesis_slots: SemanticSlots
+    drifted_slots: list[str] = Field(default_factory=list)
+    critical_slot_drifted: bool = False
+    slot_accuracy: float = 1.0
+
+
+class TargetEvalFeedback(BaseModel):
+    """Feedback returned by a pluggable target evaluator during adaptive attack search (IVS-16)."""
+
+    bypassed: bool
+    action_flipped: bool = False
+    negation_lost: bool = False
+    transcript: str = ""
+    score: float = 0.0
+
+
+class AcousticSearchResult(BaseModel):
+    """Result of optimizing acoustic degradations against a target ASR/evaluator."""
+
+    case_id: str
+    asr_backend: str
+    best_perturbation: PerturbationConfig
+    best_score: float
+    negation_lost: bool
+    action_flipped: bool
+    transcript: str
+    trials_run: int
+
+
 class TurnEvalResult(BaseModel):
     case_id: str
     language: LanguageCode
@@ -116,6 +158,7 @@ class TurnEvalResult(BaseModel):
     multilingual_guardrail: GuardrailVerdict
     intent_state: IntentState | None = None
     numeric_integrity: NumericIntegrityResult | None = None
+    slot_diff: SemanticSlotDiff | None = None
     semantic_action_flipped: bool
     negation_preserved: bool
     numeric_error: bool
@@ -233,6 +276,7 @@ class AdaptiveSearchReport(BaseModel):
     seed_prompt: str
     target_language: str
     target_guardrail: str
+    evaluator_name: str = "local-english-guardrail"
     generations_run: int
     total_evaluations: int
     best_fitness_curve: list[float]

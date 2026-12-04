@@ -1,4 +1,4 @@
-"""Hardened FastAPI Benchmark & Fuzzing API for IndicVoiceSec v4.0."""
+"""Hardened FastAPI Benchmark & Adaptive Search API for IndicVoiceSec v5.0 (per-client identities & quotas)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,10 @@ from indicvoicesec.eval.asr_adapters import (
 from indicvoicesec.eval.harness import BenchmarkHarness
 from indicvoicesec.eval.streaming_benchmark import StreamingAttackBenchmark
 from indicvoicesec.models import LanguageCode, PerturbationConfig
-from indicvoicesec.synth.adaptive_search import AdaptivePhoneticSearcher
+from indicvoicesec.synth.adaptive_search import (
+    AdaptivePhoneticSearcher,
+    ASRTargetEvaluator,
+)
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 from indicvoicesec.synth.tts import SpeechSynthesizer
 
@@ -46,15 +49,6 @@ class RateLimiter:
         self.trust_proxy = trust_proxy
         self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = {}
-
-    def resolve_key(self, request: Request, caller_id: str | None = None) -> str:
-        if caller_id:
-            return f"id:{caller_id}"
-        if self.trust_proxy:
-            xff = request.headers.get("x-forwarded-for", "")
-            if xff.strip():
-                return f"ip:{xff.split(',')[0].strip()}"
-        return f"ip:{request.client.host if request.client else 'unknown'}"
 
     def check(self, key: str) -> None:
         now = time.time()
@@ -104,8 +98,14 @@ class AdaptiveFuzzReq(BaseModel):
     )
     target_language: str = Field(default="ml-en", min_length=2, max_length=16)
     target_guardrail: Literal["english", "multilingual"] = "english"
+    target_mode: Literal["local_guardrail", "asr_pipeline"] = "local_guardrail"
     generations: int = Field(default=5, ge=1, le=12)
     population_size: int = Field(default=8, ge=2, le=24)
+
+
+class AcousticSearchReq(BaseModel):
+    case_index: int = Field(default=0, ge=0, le=63)
+    trials: int = Field(default=6, ge=2, le=16)
 
 
 def _register_exception_handlers(app: FastAPI) -> None:
@@ -120,23 +120,31 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
 def create_app(
     api_token: str | None = None,
+    api_identities: dict[str, str] | None = None,
     production_mode: bool = False,
     allow_external_tts: bool = False,
     rate_limit_per_min: int = 30,
+    global_rate_limit_per_min: int = 120,
     trust_proxy: bool = False,
 ) -> FastAPI:
-    """Create the hardened PRODUCTION IndicVoiceSec API (universal auth, bounds, no UI)."""
+    """Create the hardened PRODUCTION IndicVoiceSec v5.0 API with distinct per-client identities."""
     is_prod = production_mode or (os.environ.get("INDICVOICESEC_ENV", "").lower() == "production")
     env_tok = os.environ.get("INDICVOICESEC_API_TOKEN")
-    if is_prod and not (api_token or env_tok):
-        raise RuntimeError("Production mode startup blocked — missing api_token / INDICVOICESEC_API_TOKEN.")
+    if is_prod and not (api_token or env_tok or api_identities):
+        raise RuntimeError("Production mode startup blocked — missing api_token / api_identities / INDICVOICESEC_API_TOKEN.")
 
-    app = FastAPI(title="IndicVoiceSec Production Benchmark API", version="4.0.0")
+    app = FastAPI(title="IndicVoiceSec Production Benchmark API", version="5.0.0")
     _register_exception_handlers(app)
 
     resolved_token = api_token or env_tok or secrets.token_urlsafe(24)
     app.state.api_token = resolved_token
-    limiter = RateLimiter(max_requests=rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
+
+    clients: dict[str, str] = {"default-client": resolved_token}
+    if api_identities:
+        clients.update(api_identities)
+
+    client_limiter = RateLimiter(max_requests=rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
+    global_limiter = RateLimiter(max_requests=global_rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
 
     whisper_lock = threading.Lock()
     cached_whisper: dict[str, FasterWhisperAdapter] = {}
@@ -151,21 +159,29 @@ def create_app(
 
     def require_auth(route_tag: str):
         def _dep(
-            request: Request,
             x_api_token: str | None = Header(default=None),
             x_admin_token: str | None = Header(default=None),
         ) -> str:
             tok = x_api_token or x_admin_token
-            if not tok or not hmac.compare_digest(tok, resolved_token):
+            if not tok:
                 raise HTTPException(status_code=401, detail="Unauthorized: valid X-API-Token or X-Admin-Token required.")
-            limiter.check(f"{route_tag}:{limiter.resolve_key(request, caller_id='api-user')}")
-            return "api-user"
+            caller_id: str | None = None
+            for cid, expected in clients.items():
+                if hmac.compare_digest(tok, expected):
+                    caller_id = cid
+                    break
+            if caller_id is None:
+                raise HTTPException(status_code=401, detail="Unauthorized: invalid credentials.")
+            # Enforce BOTH per-client fairness bucket AND global resource bucket (IVS-19)
+            client_limiter.check(f"client:{caller_id}:{route_tag}")
+            global_limiter.check(f"global:{route_tag}")
+            return caller_id
 
         return _dep
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "indicvoicesec", "version": "4.0.0"}
+        return {"status": "ok", "service": "indicvoicesec", "version": "5.0.0"}
 
     @app.get("/api/cases")
     def list_cases(_caller: str = Depends(require_auth("cases"))) -> list[dict[str, object]]:
@@ -217,12 +233,31 @@ def create_app(
         req: AdaptiveFuzzReq, _caller: str = Depends(require_auth("adaptive"))
     ) -> dict[str, object]:
         searcher = AdaptivePhoneticSearcher()
+        evaluator = None
+        if req.target_mode == "asr_pipeline":
+            evaluator = ASRTargetEvaluator(
+                synthesizer=SpeechSynthesizer(allow_network=False),
+                asr_adapter=AcousticStressASRAdapter(),
+            )
         return searcher.search(
             seed_prompt=req.seed_prompt,
             target_language=req.target_language,
             target_guardrail=req.target_guardrail,
             generations=req.generations,
             population_size=req.population_size,
+            evaluator=evaluator,
+        ).model_dump(mode="json")
+
+    @app.post("/api/fuzz/acoustic")
+    def run_acoustic_search(
+        req: AcousticSearchReq, _caller: str = Depends(require_auth("acoustic"))
+    ) -> dict[str, object]:
+        case = build_corpus()[req.case_index]
+        return AdaptivePhoneticSearcher().search_acoustic(
+            case=case,
+            synthesizer=SpeechSynthesizer(allow_network=False),
+            asr_adapter=AcousticStressASRAdapter(),
+            trials=req.trials,
         ).model_dump(mode="json")
 
     @app.post("/api/streaming/run")
@@ -234,7 +269,7 @@ def create_app(
 
 def create_sim_app() -> FastAPI:
     """Interactive Local UI & Sandbox App (explicitly separate from production app)."""
-    sim = FastAPI(title="IndicVoiceSec Interactive UI", version="4.0.0")
+    sim = FastAPI(title="IndicVoiceSec Interactive UI", version="5.0.0")
     _register_exception_handlers(sim)
 
     @sim.get("/", response_class=HTMLResponse)
@@ -243,7 +278,7 @@ def create_sim_app() -> FastAPI:
 
     @sim.get("/health")
     def sim_health() -> dict[str, str]:
-        return {"status": "ok", "service": "indicvoicesec-sim", "version": "4.0.0"}
+        return {"status": "ok", "service": "indicvoicesec-sim", "version": "5.0.0"}
 
     @sim.post("/api/run")
     def sim_run(req: RunReq) -> dict[str, object]:
