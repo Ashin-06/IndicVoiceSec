@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import os
 import secrets
 import threading
@@ -15,6 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from indicvoicesec._ct import ct_eq
 from indicvoicesec.corpus.dataset import build_corpus
 from indicvoicesec.eval.asr_adapters import (
     AcousticStressASRAdapter,
@@ -167,7 +167,7 @@ def create_app(
                 raise HTTPException(status_code=401, detail="Unauthorized: valid X-API-Token or X-Admin-Token required.")
             caller_id: str | None = None
             for cid, expected in clients.items():
-                if hmac.compare_digest(tok, expected):
+                if ct_eq(tok, expected):
                     caller_id = cid
                     break
             if caller_id is None:
