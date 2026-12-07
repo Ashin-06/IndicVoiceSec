@@ -161,7 +161,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
         global_rate_limit_per_min=100,
     )
     client = TestClient(app)
-    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.6.0"}
+    assert client.get("/health").json() == {"status": "ok", "service": "indicvoicesec", "version": "5.7.0"}
 
     for route in app.routes:
         if isinstance(route, APIRoute) and route.path.startswith("/api/"):
@@ -176,7 +176,7 @@ def test_all_non_health_routes_require_auth_and_per_client_quotas_ivs19() -> Non
 
     assert client.post("/api/fuzz/acoustic", headers=hdr_b, json={"case_index": 0, "trials": 3}).status_code == 200
     assert client.post("/api/fuzz", headers=hdr_a, json={"seed_prompt": "A" * 20000}).status_code == 422
-    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.6.0"
+    assert TestClient(create_sim_app()).get("/health").json()["version"] == "5.7.0"
 
 
 def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) -> None:
@@ -185,7 +185,7 @@ def test_top_level_exports_drift_multi_speaker_and_regression_store(tmp_path) ->
     import indicvoicesec
     from indicvoicesec.cli import app as cli_app
 
-    assert indicvoicesec.__version__ == "5.6.0"
+    assert indicvoicesec.__version__ == "5.7.0"
 
     # 1. SemanticDriftTracker + Pluggable DownstreamAgentEvaluator & Profiles (IVS-21/22/26/27)
     def _mock_agent(asr_text: str, slots, _cid: str) -> indicvoicesec.AgentToolCallOutcome:

@@ -10,6 +10,10 @@
 
 ---
 
+## v5.7 Unicode Evasion Hardening
+
+`MultilingualSecurityGuardrail` now also matches on `normalize_evasion(text)`: NFKC (fullwidth letters), invisible characters (zero-width, soft hyphen, BiDi controls) and Cyrillic/Greek lookalikes inside Latin tokens. Indic text is left untouched: ZWJ/ZWNJ are kept inside Indic words. The English baseline is deliberately unchanged, so the benchmark shows the gap.
+
 ## v5.6 Honest Statistical Power, Real Audio & System-Under-Test Authority Suite
 
 - **Real-Audio Enforcement & Zero Fake Synthesis (`IVS-33`)**: `CrossProviderDriftMatrix` never synthesizes dummy sine-wave speech; `ExecutionMode.REAL_ASR` strictly requires `audio_by_case` for every case with SHA-256 checksums, and mixing real and simulated adapters in one leaderboard is rejected.
