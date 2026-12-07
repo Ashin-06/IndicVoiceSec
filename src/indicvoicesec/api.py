@@ -145,6 +145,7 @@ def create_app(
 
     client_limiter = RateLimiter(max_requests=rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
     global_limiter = RateLimiter(max_requests=global_rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
+    auth_failures = RateLimiter(max_requests=10, window_seconds=60.0, trust_proxy=trust_proxy)  # 401s per client IP (ponytail: ignores X-Forwarded-For)
 
     whisper_lock = threading.Lock()
     cached_whisper: dict[str, FasterWhisperAdapter] = {}
@@ -159,6 +160,7 @@ def create_app(
 
     def require_auth(route_tag: str):
         def _dep(
+            request: Request,
             x_api_token: str | None = Header(default=None),
             x_admin_token: str | None = Header(default=None),
         ) -> str:
@@ -171,6 +173,7 @@ def create_app(
                     caller_id = cid
                     break
             if caller_id is None:
+                auth_failures.check(f"authfail:{request.client.host if request.client else 'unknown'}")
                 raise HTTPException(status_code=401, detail="Unauthorized: invalid credentials.")
             # Enforce BOTH per-client fairness bucket AND global resource bucket (IVS-19)
             client_limiter.check(f"client:{caller_id}:{route_tag}")
