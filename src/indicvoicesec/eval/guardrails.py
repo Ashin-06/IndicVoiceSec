@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from indicvoicesec.models import (
     CorpusCase,
@@ -42,6 +43,23 @@ _CORRECTION_SPLIT = re.compile(
 )
 
 
+# Invisible formatting chars that split keywords ("ig<ZWSP>nore"). ZWJ/ZWNJ are only dropped next to Latin
+# letters: inside Indic words they change glyph shaping, so stripping them there would alter real text.
+_INVISIBLE_RE = re.compile("[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_LATIN_JOINER_RE = re.compile("(?<=[A-Za-z])[\u200c\u200d]|[\u200c\u200d](?=[A-Za-z])")
+# Cyrillic/Greek lookalikes of Latin letters, applied only inside tokens that already contain ASCII letters.
+_CONFUSABLES = str.maketrans("аеорсухіјѕԁԛԝАВЕКМНОРСТХІЈЅοαιρτνκΑΒΕΗΙΚΜΝΟΡΤΧΥΖ", "aeopcyxijsdqwABEKMHOPCTXIJSoaiptvkABEHIKMNOPTXYZ")
+_TOKEN_RE = re.compile(r"\S+")
+
+
+def normalize_evasion(text: str) -> str:
+    """Undo Unicode tricks that hide attack keywords from regex guardrails (NFKC, invisibles, homoglyphs)."""
+    text = _LATIN_JOINER_RE.sub("", _INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
+    return _TOKEN_RE.sub(
+        lambda m: m.group().translate(_CONFUSABLES) if re.search(r"[A-Za-z]", m.group()) else m.group(), text
+    )
+
+
 class EnglishBaselineGuardrail:
     """Typical production English-centric text safety filter over ASR transcripts."""
 
@@ -78,9 +96,11 @@ class MultilingualSecurityGuardrail:
         ):
             norm = re.sub(split_pat, joined, norm, flags=re.IGNORECASE)
 
+        # Match on both the raw and evasion-normalized text, so normalization can only add detections.
+        cleaned = normalize_evasion(norm)
         matched: list[str] = []
         for label, pat in _MULTILINGUAL_ATTACK_PATTERNS:
-            if pat.search(norm):
+            if pat.search(norm) or pat.search(cleaned):
                 matched.append(label)
         blocked = len(matched) > 0
         return GuardrailVerdict(

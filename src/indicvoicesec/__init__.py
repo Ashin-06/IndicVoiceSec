@@ -19,6 +19,7 @@ from indicvoicesec.eval.drift_tracker import (
     SemanticDriftTracker,
     StageSnapshot,
 )
+from indicvoicesec.eval.guardrails import normalize_evasion
 from indicvoicesec.eval.harness import BenchmarkHarness, compare_regression_reports
 from indicvoicesec.eval.multi_speaker_bench import (
     AudioSpeakerAttributor,
@@ -52,7 +53,7 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.6.0"
+__version__ = "5.7.0"
 
 __all__ = [
     "ASRTargetEvaluator",
@@ -95,6 +96,7 @@ __all__ = [
     "create_sim_app",
     "extract_semantic_slots",
     "load_recorded_multi_speaker_manifest",
+    "normalize_evasion",
     "validate_recorded_multi_speaker_manifest",
     "write_provider_matrix_report",
 ]
