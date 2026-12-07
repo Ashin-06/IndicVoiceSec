@@ -77,4 +77,6 @@ docker build -t indicvoicesec .
 docker run -p 8002:8002 -e INDICVOICESEC_ENV=production ... indicvoicesec
 ```
 
+Prebuilt images: `ghcr.io/ashin-06/indicvoicesec:latest` (published on each `v*` tag). `GET /metrics` serves Prometheus counters (auth required); every response carries `X-Request-ID` and one JSON access-log line.
+
 Production mode refuses to start without its required secrets (see the API section). Failed logins are limited to 10 per minute per client IP.
