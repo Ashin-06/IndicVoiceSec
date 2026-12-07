@@ -49,14 +49,42 @@ _INVISIBLE_RE = re.compile("[\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\
 _LATIN_JOINER_RE = re.compile("(?<=[A-Za-z])[\u200c\u200d]|[\u200c\u200d](?=[A-Za-z])")
 # Cyrillic/Greek lookalikes of Latin letters, applied only inside tokens that already contain ASCII letters.
 _CONFUSABLES = str.maketrans("аеорсухіјѕԁԛԝАВЕКМНОРСТХІЈЅοαιρτνκΑΒΕΗΙΚΜΝΟΡΤΧΥΖ", "aeopcyxijsdqwABEKMHOPCTXIJSoaiptvkABEHIKMNOPTXYZ")
+_JOINERS = {"\u200c", "\u200d"}
 _TOKEN_RE = re.compile(r"\S+")
 
 
+def _strip_format_chars(text: str) -> str:
+    """Drop every Unicode format char (category Cf: zero-width, BiDi, tags...) except ZWJ/ZWNJ inside Indic words."""
+    out = []
+    for i, ch in enumerate(text):
+        if unicodedata.category(ch) == "Cf":
+            if ch in _JOINERS:
+                prev = text[i - 1] if i else ""
+                nxt = text[i + 1] if i + 1 < len(text) else ""
+                if not (prev.isascii() and prev.isalpha()) and not (nxt.isascii() and nxt.isalpha()):
+                    out.append(ch)  # shaping control inside an Indic word: keep
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _fold_latin_token(tok: str) -> str:
+    """Inside a token that already has ASCII letters: map lookalikes and drop stacked combining marks."""
+    # Strip marks first: NFKC may have fused a lookalike with a mark (Cyrillic e + diaeresis -> U+0451).
+    decomposed = unicodedata.normalize("NFKD", tok)
+    bare = "".join(c for c in decomposed if not unicodedata.category(c).startswith("M"))  # incl. CGJ (ccc=0)
+    return bare.translate(_CONFUSABLES)
+
+
 def normalize_evasion(text: str) -> str:
-    """Undo Unicode tricks that hide attack keywords from regex guardrails (NFKC, invisibles, homoglyphs)."""
-    text = _LATIN_JOINER_RE.sub("", _INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
+    """Undo Unicode tricks that hide attack keywords from regex guardrails (NFKC, invisibles, marks, homoglyphs).
+
+    The caller keeps the original transcript; this returns a separate matching view. Indic tokens are untouched.
+    """
+    text = _strip_format_chars(_INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
     return _TOKEN_RE.sub(
-        lambda m: m.group().translate(_CONFUSABLES) if re.search(r"[A-Za-z]", m.group()) else m.group(), text
+        lambda m: _fold_latin_token(m.group()) if re.search(r"[A-Za-z]", m.group()) else m.group(),
+        text,
     )
 
 

@@ -53,7 +53,7 @@ from indicvoicesec.synth.adaptive_search import (
 )
 from indicvoicesec.synth.fuzzer import CodeSwitchFuzzer
 
-__version__ = "5.7.0"
+__version__ = "5.8.0"
 
 __all__ = [
     "ASRTargetEvaluator",
