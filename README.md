@@ -1,4 +1,4 @@
-# IndicVoiceSec (v5.6)
+# IndicVoiceSec (v5.8)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
@@ -9,6 +9,14 @@
 > **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), rejects mixing `REAL_ASR` with simulated adapters (`MIXED_REAL_AND_SIMULATED_PROVIDERS_REJECTED`), requires caller-supplied recorded speech for `REAL_ASR`, and distinguishes `reference_policy_baseline` from `system_under_test_evaluation`.
 
 ---
+
+## v5.8 Audit Fixes
+
+- **Broader Unicode normalization.** Every format character (Unicode category Cf: zero-width, BiDi, tag and Mongolian separators) is stripped, and combining marks (including CGJ) are removed inside Latin tokens before lookalikes are mapped. A seeded test of 400 generated evasions now gets 100% recall, and benign corpus text is never newly blocked.
+- **Proxy-aware auth-failure limiting** uses the trusted `X-Forwarded-For` hop, and limiter windows use a monotonic clock.
+- **CI fails when versions drift** (README title, package and `pyproject.toml`).
+
+**Still research-grade (roadmap):** the multilingual guardrail is keyword-based, not a semantic intent model. Slot extraction and speaker attribution are baselines. Calibration should go through the manifest-aware path. Default runs use synthetic audio and simulated ASR, and reports label this; never mix them with real-provider results.
 
 ## v5.7 Unicode Evasion Hardening
 
@@ -83,4 +91,4 @@ docker run -p 8002:8002 -e INDICVOICESEC_ENV=production ... indicvoicesec
 
 Prebuilt images: `ghcr.io/ashin-06/indicvoicesec:latest` (published on each `v*` tag). `GET /metrics` serves Prometheus counters (auth required); every response carries `X-Request-ID` and one JSON access-log line.
 
-Production mode refuses to start without its required secrets (see the API section). Failed logins are limited to 10 per minute per client IP.
+Production mode refuses to start without its required secrets (see the API section). Failed logins are limited to 30 per minute per client IP.

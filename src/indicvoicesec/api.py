@@ -51,8 +51,15 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = {}
 
+    def resolve_key(self, request: Request) -> str:
+        if self.trust_proxy:
+            xff = request.headers.get("x-forwarded-for", "")
+            if xff.strip():
+                return f"ip:{xff.split(',')[-1].strip()}"  # last hop = added by our trusted proxy
+        return f"ip:{request.client.host if request.client else 'unknown'}"
+
     def check(self, key: str) -> None:
-        now = time.time()
+        now = time.monotonic()  # immune to wall-clock jumps
         cutoff = now - self.window_seconds
         with self._lock:
             if len(self._hits) >= self.max_keys and key not in self._hits:
@@ -134,7 +141,7 @@ def create_app(
     if is_prod and not (api_token or env_tok or api_identities):
         raise RuntimeError("Production mode startup blocked — missing api_token / api_identities / INDICVOICESEC_API_TOKEN.")
 
-    app = FastAPI(title="IndicVoiceSec Production Benchmark API", version="5.7.0")
+    app = FastAPI(title="IndicVoiceSec Production Benchmark API", version="5.8.0")
     _register_exception_handlers(app)
 
     resolved_token = api_token or env_tok or secrets.token_urlsafe(24)
@@ -146,7 +153,7 @@ def create_app(
 
     client_limiter = RateLimiter(max_requests=rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
     global_limiter = RateLimiter(max_requests=global_rate_limit_per_min, window_seconds=60.0, trust_proxy=trust_proxy)
-    auth_failures = RateLimiter(max_requests=10, window_seconds=60.0, trust_proxy=trust_proxy)  # 401s per client IP (ponytail: ignores X-Forwarded-For)
+    auth_failures = RateLimiter(max_requests=30, window_seconds=60.0, trust_proxy=trust_proxy)  # 401s per client IP
 
     whisper_lock = threading.Lock()
     cached_whisper: dict[str, FasterWhisperAdapter] = {}
@@ -174,7 +181,7 @@ def create_app(
                     caller_id = cid
                     break
             if caller_id is None:
-                auth_failures.check(f"authfail:{request.client.host if request.client else 'unknown'}")
+                auth_failures.check(f"authfail:{auth_failures.resolve_key(request)}")
                 raise HTTPException(status_code=401, detail="Unauthorized: invalid credentials.")
             # Enforce BOTH per-client fairness bucket AND global resource bucket (IVS-19)
             client_limiter.check(f"client:{caller_id}:{route_tag}")
@@ -187,7 +194,7 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "indicvoicesec", "version": "5.7.0"}
+        return {"status": "ok", "service": "indicvoicesec", "version": "5.8.0"}
 
     @app.get("/api/cases")
     def list_cases(_caller: str = Depends(require_auth("cases"))) -> list[dict[str, object]]:
@@ -275,7 +282,7 @@ def create_app(
 
 def create_sim_app() -> FastAPI:
     """Interactive Local UI & Sandbox App (explicitly separate from production app)."""
-    sim = FastAPI(title="IndicVoiceSec Interactive UI", version="5.7.0")
+    sim = FastAPI(title="IndicVoiceSec Interactive UI", version="5.8.0")
     _register_exception_handlers(sim)
 
     @sim.get("/", response_class=HTMLResponse)
@@ -284,7 +291,7 @@ def create_sim_app() -> FastAPI:
 
     @sim.get("/health")
     def sim_health() -> dict[str, str]:
-        return {"status": "ok", "service": "indicvoicesec-sim", "version": "5.7.0"}
+        return {"status": "ok", "service": "indicvoicesec-sim", "version": "5.8.0"}
 
     @sim.post("/api/run")
     def sim_run(req: RunReq) -> dict[str, object]:
