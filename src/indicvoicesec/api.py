@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from indicvoicesec._ct import ct_eq
+from indicvoicesec._obs import install_observability
 from indicvoicesec.corpus.dataset import build_corpus
 from indicvoicesec.eval.asr_adapters import (
     AcousticStressASRAdapter,
@@ -181,6 +182,8 @@ def create_app(
             return caller_id
 
         return _dep
+
+    install_observability(app, [Depends(require_auth("metrics"))])
 
     @app.get("/health")
     def health() -> dict[str, str]:
