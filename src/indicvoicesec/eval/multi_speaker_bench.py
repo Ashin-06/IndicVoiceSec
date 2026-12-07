@@ -62,7 +62,7 @@ def _ensure_mono_float32(audio: np.ndarray) -> np.ndarray:
     if arr.ndim == 2:
         # Handle either (samples, channels) or (channels, samples)
         axis = 1 if arr.shape[1] <= 8 else 0
-        return np.mean(arr, axis=axis, dtype=np.float32)
+        return np.asarray(np.mean(arr, axis=axis, dtype=np.float32))
     return arr.reshape(-1).astype(np.float32, copy=False)
 
 
@@ -574,7 +574,7 @@ def _render_case_audio(
         mix[s_i:e_i] += wav[: e_i - s_i]
     peak = float(np.max(np.abs(mix)))
     if peak > 0.95:
-        mix = (mix / peak * 0.9).astype(np.float32)
+        mix *= 0.9 / peak
     return owner_enroll, _apply_acoustic_condition(mix, sr, condition, seed=7)
 
 

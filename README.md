@@ -69,3 +69,12 @@ uv run indicvoicesec serve --sim --port 8002
 
 ## Related Repositories
 - **[VoiceSentinel](https://github.com/Ashin-06/VoiceSentinel)** · **[VoiceForensics](https://github.com/Ashin-06/VoiceForensics)**
+
+## Docker
+
+```bash
+docker build -t indicvoicesec .
+docker run -p 8002:8002 -e INDICVOICESEC_ENV=production ... indicvoicesec
+```
+
+Production mode refuses to start without its required secrets (see the API section). Failed logins are limited to 10 per minute per client IP.
