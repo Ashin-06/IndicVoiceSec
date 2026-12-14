@@ -120,6 +120,13 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.clip(np.dot(a, b) / denom, -1.0, 1.0)) if denom > 1e-8 else 0.0
 
 
+
+def _audio_sha(audio: np.ndarray) -> str:
+    """Content hash of decoded samples (float32), used for split-leakage checks."""
+    import hashlib
+
+    return hashlib.sha256(np.ascontiguousarray(audio, dtype=np.float32).tobytes()).hexdigest()
+
 class GroundTruthTurn(BaseModel):
     """Independently annotated speaker turn with exact timestamps in audio."""
 
@@ -261,7 +268,14 @@ class AudioSpeakerAttributor:
         enroll_audio: np.ndarray,
         sr: int = 16000,
     ) -> float:
-        """Calibrate similarity threshold minimizing balanced (FAR + FRR) on held-out speakers (IVS-28)."""
+        """Calibrate similarity threshold minimizing balanced (FAR + FRR) on held-out speakers (IVS-28).
+
+        Prefer ``MultiSpeakerConfusionBenchmark.run_calibrated``, which also enforces speaker- and
+        recording-disjoint splits. This low-level helper only rejects the enrollment clip reused as a sample.
+        """
+        enroll_sha = _audio_sha(enroll_audio)
+        if any(_audio_sha(a) == enroll_sha for a in [*owner_samples, *impostor_samples]):
+            raise ValueError("CALIBRATION_ENROLLMENT_LEAKAGE: enrollment audio reused as a calibration sample.")
         ref = extract_voiceprint(enroll_audio, sr)
         own_sims = [_cosine(extract_voiceprint(a, sr), ref) for a in owner_samples]
         imp_sims = [_cosine(extract_voiceprint(a, sr), ref) for a in impostor_samples]
@@ -653,18 +667,33 @@ class MultiSpeakerConfusionBenchmark:
                 f"CALIBRATION_TEST_SPEAKER_LEAKAGE: shared speaker(s) {sorted(cal_spks & tst_spks)} between calibration and test sets."
             )
 
+        # Recording-level leakage: identical audio must not appear in both splits, whatever speaker IDs say.
+        def _hashes(cases: list) -> set[str]:
+            out: set[str] = set()
+            for c in cases:
+                enr, mix, _ = self._load_case_audio(c, sr=sr, condition=condition)
+                out |= {_audio_sha(enr), _audio_sha(mix)}
+            return out
+
+        shared = _hashes(calibration_cases) & _hashes(test_cases)
+        if shared:
+            raise ValueError(
+                f"CALIBRATION_TEST_RECORDING_LEAKAGE: {len(shared)} identical recording(s) in calibration and test sets."
+            )
+
         own_chunks: list[np.ndarray] = []
         imp_chunks: list[np.ndarray] = []
         last_enr = None
         for cal in calibration_cases:
             enr_audio, mix_audio, _ = self._load_case_audio(cal, sr=sr, condition=condition)
             last_enr = enr_audio
+            enr_sha = _audio_sha(enr_audio)
             for turn in cal.turns:
                 if turn.is_overlap:
                     continue
                 seg = mix_audio[max(0, int(turn.start_s * sr)) : min(len(mix_audio), int(turn.end_s * sr))]
-                if len(seg) < int(0.3 * sr):
-                    continue
+                if len(seg) < int(0.3 * sr) or _audio_sha(seg) == enr_sha:
+                    continue  # too short, or the enrollment clip itself (would inflate owner similarity)
                 if turn.speaker_role == "owner":
                     own_chunks.append(seg)
                 else:

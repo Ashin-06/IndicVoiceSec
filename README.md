@@ -1,4 +1,4 @@
-# IndicVoiceSec (v5.8)
+# IndicVoiceSec (v5.9)
 
 [![CI](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashin-06/IndicVoiceSec/actions/workflows/ci.yml)
 ![Python 3.11-3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
@@ -9,6 +9,12 @@
 > **Research Status & Honest Methodology Disclaimer:** IndicVoiceSec strictly separates synthetic baseline fixtures (`synthetic_formant_fixtures`) from real recorded human speech manifests (`recorded_human_audio_manifest`), rejects mixing `REAL_ASR` with simulated adapters (`MIXED_REAL_AND_SIMULATED_PROVIDERS_REJECTED`), requires caller-supplied recorded speech for `REAL_ASR`, and distinguishes `reference_policy_baseline` from `system_under_test_evaluation`.
 
 ---
+
+## v5.9 Recording-Level Calibration Leakage Guards
+
+- **`run_calibrated` rejects identical recordings in both splits** (`CALIBRATION_TEST_RECORDING_LEAKAGE`), even when the speaker IDs were renamed.
+- **The enrollment clip is excluded from calibration samples.** The bundled synthetic corpus reused it verbatim as the owner's turn, which inflated owner similarity. `calibrate_threshold` rejects that reuse (`CALIBRATION_ENROLLMENT_LEAKAGE`).
+- **CI audits locked dependencies with pip-audit.**
 
 ## v5.8 Audit Fixes
 
